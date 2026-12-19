@@ -1,0 +1,26 @@
+# Copy this file to `.dev.vars` for local development (`npm run dev`).
+# `.dev.vars` is gitignored — never commit real secrets.
+
+# Bot token from @BotFather
+TELEGRAM_BOT_TOKEN=123456789:replace_with_your_bot_token
+
+# Random shared secret sent by Telegram on every webhook request (generate with `npm run secrets:generate`)
+TELEGRAM_WEBHOOK_SECRET=replace_with_random_webhook_secret
+
+# Numeric Telegram user id(s) allowed to use the bot. For more than one trusted
+# account, separate ids with commas: TELEGRAM_OWNER_ID=123456789,987654321
+# The first id is the shared data tenant; every listed account shares data and
+# settings, with its own chat state (language, active session, pending flow).
+TELEGRAM_OWNER_ID=123456789
+
+# Base64-encoded 32-byte AES-256 key for encrypting API keys at rest (generate with `npm run secrets:generate`)
+MASTER_ENCRYPTION_KEY=replace_with_base64_32_byte_key
+
+# Optional tuning (defaults shown)
+# BAGUETTE_MAX_STEPS=12
+# BAGUETTE_SLICE_MS=20000
+# BAGUETTE_SUBREQUEST_BUDGET=42
+# BAGUETTE_MAX_HISTORY=40
+
+# Local dev only: allow http:// loopback provider URLs (e.g. a local mock gateway)
+# ALLOW_INSECURE_PROVIDER_URL=true

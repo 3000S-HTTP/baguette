@@ -1,0 +1,35 @@
+{
+  "name": "baguette",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BAGUETTE — an OpenCode-inspired, zero-cost Telegram AI agent on Cloudflare Workers Free + D1.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:dry": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run test",
+    "db:migrate:local": "wrangler d1 migrations apply baguette --local",
+    "db:migrate:remote": "wrangler d1 migrations apply baguette --remote",
+    "webhook:set": "node scripts/set-webhook.mjs set",
+    "webhook:info": "node scripts/set-webhook.mjs info",
+    "webhook:delete": "node scripts/set-webhook.mjs delete",
+    "secrets:generate": "node scripts/generate-secrets.mjs"
+  },
+  "dependencies": {
+    "acorn": "^8.15.0",
+    "yaml": "^2.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.0.0"
+  }
+}

@@ -1,0 +1,40 @@
+# BAGUETTE — Cloudflare Workers Free + D1 Free configuration.
+# No paid features are used: no R2, no Durable Objects, no paid AI, no Queues.
+
+name = "baguette"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# D1 Free database. Create it once with:
+#   npx wrangler d1 create baguette
+# then paste the printed database_id below and run:
+#   npm run db:migrate:remote
+[[d1_databases]]
+binding = "DB"
+database_name = "baguette"
+database_id = "402215ef-69e2-4588-bea0-d09de0c88d13"
+migrations_dir = "migrations"
+
+# Every minute a fresh Free-tier invocation resumes paused agent runs and delivers
+# unfinished answers. Cron Triggers are free (5 per account on the Free plan).
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# Optional tuning knobs (safe defaults shown). All values are plain, non-secret vars.
+BAGUETTE_MAX_STEPS = "12"
+BAGUETTE_SLICE_MS = "20000"
+BAGUETTE_SUBREQUEST_BUDGET = "42"
+BAGUETTE_MAX_HISTORY = "40"
+# ALLOW_INSECURE_PROVIDER_URL = "false" # only for local dev with a loopback gateway
+
+# Required secrets — set with `npx wrangler secret put <NAME>` (never commit real values):
+#   TELEGRAM_BOT_TOKEN        from @BotFather
+#   TELEGRAM_WEBHOOK_SECRET   output of `npm run secrets:generate`
+#   TELEGRAM_OWNER_ID         numeric Telegram user id(s), comma-separated for multiple trusted accounts
+#                             (e.g. "123456789,987654321"; first id is the shared data tenant)
+#   MASTER_ENCRYPTION_KEY     output of `npm run secrets:generate`
+# TELEGRAM_OWNER_ID is not strictly secret, so you may alternatively put it under [vars] above.
+
+# Workers Free compatibility: this project needs no compatibility flags.
