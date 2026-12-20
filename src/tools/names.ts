@@ -39,6 +39,12 @@ export const TOOL_NAMES = [
   'skill_list',
   'skill_load',
   'skill_unload',
+  'skill_create',
+  'skill_install_url',
+  // MCP (Streamable HTTP client)
+  'mcp_list',
+  'mcp_call',
+  'mcp_refresh',
   // orchestration / environment
   'update_plan',
   'env_capabilities',
@@ -53,5 +59,8 @@ export const SKILL_META_TOOLS: ReadonlySet<string> = new Set([
   'skill_list',
   'skill_load',
   'skill_unload',
+  'skill_create',
+  'skill_install_url',
+  'mcp_list',
   'update_plan',
 ]);

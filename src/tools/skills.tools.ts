@@ -1,7 +1,25 @@
 import { clip } from '../core/text.js';
-import { listSkills, findSkillBySlugOrName, rowTools, describeSkillSource, rowTriggers } from '../skills/manager.js';
+import {
+  createAgentSkill,
+  describeSkillSource,
+  findSkillBySlugOrName,
+  installSkillFromUrl,
+  listSkills,
+  rowTools,
+  rowTriggers,
+} from '../skills/manager.js';
+import { TOOL_NAMES } from './names.js';
 import { S, objectSchema } from './schema.js';
 import { ToolError, type ToolDef } from './types.js';
+
+function splitList(raw: unknown): string[] {
+  if (raw === null || raw === undefined) return [];
+  if (Array.isArray(raw)) return raw.map((v) => String(v).trim()).filter(Boolean);
+  return String(raw)
+    .split(/[\s,،]+/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
 
 export const skillsTools: ToolDef[] = [
   {
@@ -74,6 +92,80 @@ export const skillsTools: ToolDef[] = [
           : `Skill "${row.id}" was not active.`,
         summary: `Unloaded skill ${row.id}`,
       };
+    },
+  },
+  {
+    name: 'skill_create',
+    group: 'Skills',
+    description:
+      'Create or update an agent-authored SKILL.md skill stored in D1. Use it when the owner asks you to remember a reusable workflow, to create a skill, or to update a skill you created earlier. Built-in skills cannot be overwritten. Tools/triggers are optional; tools must be real BAGUETTE tool names (unknown ones are dropped with a warning). After creating, the skill is installed but not active until loaded with skill_load or enabled in chat.',
+    parameters: objectSchema(
+      {
+        name: S.str('Short skill name (2-64 chars), e.g. "meeting-notes".', { minLength: 2, maxLength: 64 }),
+        description: S.str('What this skill helps with and when to use it (8-1024 chars).', { minLength: 8, maxLength: 1024 }),
+        instructions: S.str('Markdown instructions/workflow for the agent (20-60000 chars).', { minLength: 20, maxLength: 60_000 }),
+        tools: S.str(
+          `Optional comma/space-separated tool names that restrict this skill. Known tools: ${TOOL_NAMES.join(', ')}`,
+          { maxLength: 1200 },
+        ),
+        triggers: S.str('Optional comma-separated keywords that auto-suggest this skill.', { maxLength: 400 }),
+        version: S.str('Optional version label, e.g. 1.0.0.', { maxLength: 40 }),
+        overwrite: S.bool('Set true only when the owner asked to replace an existing non-agent skill.'),
+      },
+      ['name', 'description', 'instructions'],
+    ),
+    async execute(args, ctx) {
+      const result = await createAgentSkill({
+        db: ctx.db,
+        ownerId: ctx.ownerId,
+        name: String(args.name ?? ''),
+        description: String(args.description ?? ''),
+        instructions: String(args.instructions ?? ''),
+        tools: splitList(args.tools),
+        triggers: splitList(args.triggers),
+        version: args.version == null ? null : String(args.version),
+        overwrite: args.overwrite === true,
+      });
+      await ctx.reloadSkills?.();
+      const s = result.skill;
+      const lines = [
+        `${s.updated ? 'Updated' : 'Created'} skill "${s.name}" (source: agent, stored in D1).`,
+        `Description: ${s.description}`,
+        `Tools: ${s.tools === null ? 'no restriction' : s.tools.join(', ') || '(none)'}`,
+        s.warnings.length ? `Warnings: ${s.warnings.join(' ')}` : '',
+        'Activate it with skill_load or /skill use ' + s.name + '.',
+      ].filter(Boolean);
+      return { ok: true, content: lines.join('\n'), summary: `${s.updated ? 'Updated' : 'Created'} skill ${s.name}` };
+    },
+  },
+  {
+    name: 'skill_install_url',
+    group: 'Skills',
+    description:
+      'Install or update a skill by fetching a raw SKILL.md file from a public HTTPS URL (for example a raw GitHub file). Only text SKILL.md content is accepted; built-in skills cannot be replaced. After installing, use skill_load to activate it.',
+    parameters: objectSchema(
+      {
+        url: S.str('Public HTTPS URL of a raw SKILL.md file.', { minLength: 10, maxLength: 2048 }),
+      },
+      ['url'],
+    ),
+    async execute(args, ctx) {
+      const result = await installSkillFromUrl({
+        db: ctx.db,
+        ownerId: ctx.ownerId,
+        url: String(args.url ?? ''),
+        budget: ctx.budget,
+      });
+      await ctx.reloadSkills?.();
+      const s = result.skill;
+      const lines = [
+        `${s.updated ? 'Updated' : 'Installed'} skill "${s.name}" from ${result.url}.`,
+        `Description: ${s.description}`,
+        `Tools: ${s.tools === null ? 'no restriction' : s.tools.join(', ') || '(none)'}`,
+        s.warnings.length ? `Warnings: ${s.warnings.join(' ')}` : '',
+        'Activate it with skill_load or /skill use ' + s.name + '.',
+      ].filter(Boolean);
+      return { ok: true, content: lines.join('\n'), summary: `${s.updated ? 'Updated' : 'Installed'} skill ${s.name}` };
     },
   },
 ];

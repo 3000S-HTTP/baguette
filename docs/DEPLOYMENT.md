@@ -50,11 +50,11 @@ Then apply the schema (it is additive and safe to run more than once):
 npm run db:migrate:remote
 ```
 
-This runs `migrations/0001_initial.sql`, which creates all tables and indexes:
+This runs all numbered migrations in order: `migrations/0001_initial.sql` plus `migrations/0002_skills_media_mcp.sql`. Together they create all tables and indexes:
 
-`meta`, `settings`, `secrets`, `providers`, `models`, `agents`, `sessions`, `messages`, `runs`, `approvals`, `projects`, `project_files`, `project_changes`, `memories`, `skills`, `processed_updates`.
+`meta`, `settings`, `secrets`, `providers`, `models`, `agents`, `sessions`, `messages`, `runs`, `approvals`, `projects`, `project_files`, `project_changes`, `memories`, `skills`, `processed_updates`, `media_files`, `message_attachments`, `mcp_servers`.
 
-> **Do not edit `0001_initial.sql` after deploying.** Add new numbered files (for example `migrations/0002_something.sql`) and run `npm run db:migrate:remote` again. Wrangler tracks applied migrations in the `d1_migrations` table.
+> **Do not edit an applied migration after deploying.** Add new numbered files (for example `migrations/0003_something.sql`) and run `npm run db:migrate:remote` again. Wrangler tracks applied migrations in the `d1_migrations` table. `0002` is additive and safe on an existing deployment.
 
 ---
 
@@ -174,7 +174,7 @@ node scripts/set-webhook.mjs delete [--drop]
    curl https://baguette.<your-subdomain>.workers.dev/health
    ```
 
-   It returns `200` with `{"ok":true,...,"features":["multi-owner","live-narration"],"owners":1,...,"config":{"TELEGRAM_BOT_TOKEN":true,...,"DB":true},"missing":[],...}` when everything is present. `owners` is the number of valid numeric ids parsed from `TELEGRAM_OWNER_ID` (use `2` for two accounts) and `features` confirms which build is deployed. It reports only whether each **name** is present — never values. If anything is missing it returns `503` and lists the names in `missing`.
+   It returns `200` with `{"ok":true,...,"features":["multi-owner","live-narration","skills-create","mcp","media","vision"],"owners":1,...,"config":{"TELEGRAM_BOT_TOKEN":true,...,"DB":true},"missing":[],...}` when everything is present. `owners` is the number of valid numeric ids parsed from `TELEGRAM_OWNER_ID` (use `2` for two accounts) and `features` confirms which build is deployed. It reports only whether each **name** is present — never values. If anything is missing it returns `503` and lists the names in `missing`.
 
    Missing configuration on the webhook path returns `503` as well; BAGUETTE never echoes secret values in errors.
 
@@ -210,10 +210,10 @@ npm run dev                     # wrangler dev on http://localhost:8787
 | CPU time | **10 ms per invocation** | Bounded algorithms only: bounded diffs, regex/calc guards, tar caps, 60 KB static-analysis cap, size limits on fetch and parse |
 | Subrequests | **50 per invocation** (fetch + D1; D1 `batch()` = 1) | Soft budget 42 with a 4-subrequest reserve for clean persistence and lease release; engine yields before running out and the cron resumes with a fresh budget |
 | `waitUntil` | ~30 s after response | Webhook returns `200` immediately; the slice runs with a soft deadline of `min(BAGUETTE_SLICE_MS, 22 s)` |
-| Memory | 128 MB | 200 KB per file, 64 KB per skill file, truncated tool outputs (28 KB persisted), capped web responses |
+| Memory | 128 MB | 200 KB per file, 64 KB per skill file, 1.2 MB per media file, truncated tool outputs (28 KB persisted), capped web responses |
 | Cron Triggers | 5 per account, min 1 min | A single `* * * * *` trigger |
 | D1 reads/writes | 5M rows read/day, 100k rows written/day | Batched writes, indexed lookups, single-row settings/meta access, history windowed by `BAGUETTE_MAX_HISTORY` |
-| D1 storage | 5 GB total, 500 MB / database, 2 MB / row | Text-only workspace: 20 projects, 400 files and ~4 MB per project; each row stays well under 2 MB |
+| D1 storage | 5 GB total, 500 MB / database, 2 MB / row | Text workspace: 20 projects, 400 files and ~4 MB per project. Media store: ≤ 250 files and ≤ 1.2 MB per file (base64 rows stay under 2 MB); each row stays well under 2 MB |
 | D1 SQL | 100 KB SQL length; `LIKE` pattern ≤ 50 bytes | Search uses `instr(lower(...), lower(?))` instead of `LIKE` |
 
 A single task can span multiple invocations: the webhook starts the first slice, and the next cron ticks continue it until the final answer is delivered. That is how a 12-step tool-using task works on a runtime that allows only 10 ms CPU and 50 subrequests per invocation.
@@ -223,7 +223,7 @@ A single task can span multiple invocations: the webhook starts the first slice,
 ## 9. Operating and updating
 
 - **Update the code:** edit, run `npm run check` (typecheck + tests), then `npm run deploy`. Secrets and D1 data are untouched.
-- **Update the schema:** add `migrations/0002_*.sql`, run `npm run db:migrate:remote` **before** deploying code that needs it.
+- **Update the schema:** add `migrations/000N_*.sql`, run `npm run db:migrate:remote` **before** deploying code that needs it. This feature pack uses `0002_skills_media_mcp.sql` (`media_files`, `message_attachments`, `mcp_servers`).
 - **Rotate a provider API key:** `/apikey <provider>` in Telegram; your message containing the key is deleted immediately after saving.
 - **Change the Base URL:** `/baseurl <provider>`.
 - **Change the BotFather token:** `npx wrangler secret put TELEGRAM_BOT_TOKEN`, then `npm run webhook:set -- <url>` again.
@@ -252,12 +252,16 @@ A single task can span multiple invocations: the webhook starts the first slice,
 | Model returns unsupported tool calls or empty replies | Some models (especially small/chat-only models) do not support tool calling | Pick a tool-capable model via `/model` |
 | “Budget” message or callback alert | That invocation ran out of its 50-subrequest budget | Send the command again; agent runs resume automatically via cron |
 | Persian text looks garbled in local shell tools | PowerShell 5.1 reads files as ANSI | Open files with a UTF-8-aware editor; the bot itself returns proper UTF-8 |
+| Sending a file says it is too large | Telegram reported a size above `MAX_MEDIA_BYTES` (1,200,000 bytes ≈ 1.14 MB), or `getFile` did | Compress/split the file; Workers Free + D1 cannot store larger media without R2 (deliberately excluded) |
+| `/skill install https://…` fails | URL is not HTTPS/public, returns a non-text content type, exceeds 120 KB, or the host is private/localhost | Use a raw `SKILL.md` on a public HTTPS host; check the exact error text. GitHub repo/tree URLs belong to the GitHub installer |
+| `/mcp add` rejects the URL or refresh fails | Not HTTPS/public, unsupported headers, timeout, or the server does not speak Streamable HTTP 2025-06-18 | Use the server's Streamable HTTP endpoint (not SSE-only/stdio), remove managed headers, and try `/mcp refresh <id>`; some servers require an `Authorization` header |
+| Photo is acknowledged but the model did not “see” it | The selected model/provider does not support image input, or the image exceeded 1.2 MB | Pick a vision-capable model (`/model`); images are sent as protocol-native image parts only for JPEG/PNG/GIF/WebP |
 
 ---
 
 ## 11. Privacy and cost checklist
 
 - Only Telegram accounts listed in `TELEGRAM_OWNER_ID` (one or more ids) can use the bot; everything else is dropped before touching D1. Listed accounts share one workspace and are all fully trusted; each keeps its own chat state (language, active pointers, pending flow).
-- Messages, files, sessions, memories and skills are stored only in **your** D1 database.
-- Provider API keys and the GitHub token are stored **AES-256-GCM encrypted** in D1, and are only decrypted in memory for outbound calls.
-- Cloudflare Workers Free + D1 Free + Cron Triggers are free of charge and do not require a credit card. BAGUETTE makes outbound requests only to Telegram, your configured AI provider, GitHub (when you use GitHub features) and the web sites you ask it to fetch/search.
+- Messages, files, sessions, memories, skills and stored media are kept only in **your** D1 database.
+- Provider API keys, the GitHub token and MCP auth headers are stored **AES-256-GCM encrypted** in D1, and are only decrypted in memory for outbound calls.
+- Cloudflare Workers Free + D1 Free + Cron Triggers are free of charge and do not require a credit card. BAGUETTE makes outbound requests only to Telegram, your configured AI provider, GitHub (when you use GitHub features), configured MCP servers (when the agent calls them), HTTPS `SKILL.md` URLs you install, and the web sites you ask it to fetch/search.

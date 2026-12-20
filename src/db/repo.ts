@@ -1,5 +1,6 @@
 import type { D1PreparedStatement } from '../env.js';
 import { Db, changesOf, newId, nowIso, parseJson } from '../core/db.js';
+import { attachmentInsertStatements, type AttachmentInput } from '../media/store.js';
 import type {
   AgentRow,
   ApprovalRow,
@@ -488,6 +489,7 @@ export async function createRunWithUserMessage(
   session: { id: string; message_count: number; title?: string },
   userText: string,
   newTitle?: string,
+  attachments: AttachmentInput[] = [],
 ): Promise<{ run: RunRow; nextMessageCount: number }> {
   const now = nowIso();
   const userMsgId = newId('msg', 12);
@@ -511,6 +513,7 @@ export async function createRunWithUserMessage(
     ...messageInsertStatements(db, run.owner_id, run.session_id, session.message_count + 1, [
       { id: userMsgId, role: 'user', content: userText, runId: run.id },
     ]),
+    ...attachmentInsertStatements(db, userMsgId, attachments),
     db.stmt('UPDATE sessions SET message_count = message_count + 1, updated_at = ? WHERE id = ?', now, run.session_id),
   ];
   if (newTitle) {

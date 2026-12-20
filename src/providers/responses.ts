@@ -16,7 +16,14 @@ import {
 export function toResponsesInput(messages: ProviderMessage[]): unknown[] {
   const input: unknown[] = [];
   for (const m of messages) {
-    if (m.role === 'system' || m.role === 'user') {
+    if (m.role === 'user' && m.images && m.images.length) {
+      const parts: unknown[] = [];
+      if (m.content) parts.push({ type: 'input_text', text: m.content });
+      for (const img of m.images) {
+        parts.push({ type: 'input_image', image_url: `data:${img.mime};base64,${img.dataB64}` });
+      }
+      input.push({ role: 'user', content: parts });
+    } else if (m.role === 'system' || m.role === 'user') {
       input.push({ role: m.role, content: m.content });
     } else if (m.role === 'assistant') {
       if (m.content) input.push({ role: 'assistant', content: m.content });

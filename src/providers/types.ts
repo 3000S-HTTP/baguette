@@ -7,9 +7,12 @@ export type ProviderToolCall = {
   arguments: string;
 };
 
+/** Image attachment for a user message (base64 data + MIME type). */
+export type ProviderImage = { mime: string; dataB64: string };
+
 export type ProviderMessage =
   | { role: 'system'; content: string }
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string; images?: ProviderImage[] }
   | { role: 'assistant'; content: string; toolCalls?: ProviderToolCall[] }
   | { role: 'tool'; toolCallId: string; name: string; content: string; isError?: boolean };
 

@@ -42,6 +42,7 @@ import {
   findSkillBySlugOrName,
   getSkill,
   installFromGitHub,
+  installSkillFromUrl,
   listSkills,
   rowFiles,
   rowTools,
@@ -67,6 +68,22 @@ import {
   WorkspaceError,
 } from '../workspace/service.js';
 import { GitHubClient, GitHubError } from '../services/github.js';
+import {
+  deleteMcpServer,
+  getMcpServer,
+  listMcpServers,
+  parseMcpTools,
+  refreshMcpServer,
+  setMcpServerEnabled,
+} from '../mcp/servers.js';
+import {
+  base64ToBytes,
+  deleteMediaFile,
+  getMediaMeta,
+  getMediaWithData,
+  listMediaFiles,
+} from '../media/store.js';
+import { MAX_MEDIA_BYTES } from '../media/extract.js';
 import { computeSkillState, parseSessionActiveSkills, skillAllowedForAgent } from '../agent/skillContext.js';
 import { runSlice } from '../agent/engine.js';
 import { runSweep } from '../agent/sweeper.js';
@@ -92,7 +109,9 @@ import {
   abortFlow,
   findProviderByQuery,
   protocolLabel,
+  startMcpAdd,
   startProviderAdd,
+  startSkillNew,
 } from './flows.js';
 
 /* ================================================================ small helpers */
@@ -938,6 +957,34 @@ export async function handleSkillCommand(ctx: TgCtx, args: string): Promise<void
       await sendHtml(ctx, tr(ctx, 'skill.install_usage'));
       return;
     }
+    // Direct raw SKILL.md over HTTPS (any non-GitHub host, or a github.com /raw/ link).
+    const directUrl = directSkillUrl(rest);
+    if (directUrl) {
+      await sendHtml(ctx, tr(ctx, 'skill.installing_url', { url: htmlEscape(clip(directUrl, 200)) }));
+      try {
+        const result = await installSkillFromUrl({ db: ctx.db, ownerId: ctx.ownerId, url: directUrl, budget: ctx.budget });
+        const s = result.skill;
+        const tools = s.tools === null ? tr(ctx, 'skill.tools_none') : s.tools.join(', ') || '—';
+        const warnings = s.warnings.length ? tr(ctx, 'skill.install_notes', { notes: htmlEscape(s.warnings.map((w) => `• ${w}`).join('\n')) }) : '';
+        await sendHtml(
+          ctx,
+          tr(ctx, s.updated ? 'skill.url_updated' : 'skill.url_installed', {
+            name: htmlEscape(s.name),
+            url: htmlEscape(clip(result.url, 200)),
+            description: htmlEscape(clip(s.description, 200)),
+            tools: htmlEscape(tools),
+            warnings,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof BudgetExceededError) {
+          await sendHtml(ctx, errorHtml(ctx, new Error('the request budget of this update ran out — nothing was saved; send the install command again')));
+          return;
+        }
+        await sendError(ctx, error);
+      }
+      return;
+    }
     await sendHtml(ctx, tr(ctx, 'skill.installing', { spec: htmlEscape(clip(rest, 160)) }));
     const token = await githubTokenOf(ctx);
     try {
@@ -1000,7 +1047,7 @@ export async function handleSkillCommand(ctx: TgCtx, args: string): Promise<void
       }
       return;
     }
-    const skills = (await listSkills(ctx.db, ctx.ownerId)).filter((s) => s.source === 'builtin' || s.source === 'github');
+    const skills = (await listSkills(ctx.db, ctx.ownerId)).filter((s) => s.source === 'builtin' || s.source === 'github' || s.source === 'url');
     const lines: string[] = [];
     if (!skills.length) {
       await sendHtml(ctx, tr(ctx, 'skill.update_all_done', { lines: '—' }));
@@ -1067,12 +1114,39 @@ export async function handleSkillCommand(ctx: TgCtx, args: string): Promise<void
     }
     return;
   }
-  if (first === 'manual' || first === 'new' || first === 'add') {
+  if (first === 'new' || first === 'create' || first === 'wizard') {
+    await startSkillNew(ctx);
+    return;
+  }
+  if (first === 'manual' || first === 'add' || first === 'paste') {
     await setPending(ctx, { kind: 'skill_manual' });
     await sendHtml(ctx, tr(ctx, 'skill.manual_ask'), { replyMarkup: { inline_keyboard: [[btn(tr(ctx, 'btn.cancel'), 'fl:abort')]] } });
     return;
   }
+  if (first === 'upload' || first === 'file') {
+    await setPending(ctx, { kind: 'skill_upload' });
+    await sendHtml(ctx, tr(ctx, 'skill.upload_ask'), { replyMarkup: { inline_keyboard: [[btn(tr(ctx, 'btn.cancel'), 'fl:abort')]] } });
+    return;
+  }
   await sendHtml(ctx, tr(ctx, 'skills.hint'));
+}
+
+/** Returns the HTTPS URL to fetch directly when `/skill install <url>` is not a GitHub repo/tree/blob URL. */
+function directSkillUrl(raw: string): string | null {
+  if (!/^https?:\/\//i.test(raw)) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return raw; // let the installer report the invalid URL nicely
+  }
+  const host = url.hostname.toLowerCase();
+  if (host === 'github.com' || host === 'www.github.com') {
+    const rawMatch = /^\/([^/]+)\/([^/]+)\/raw\/(.+)$/.exec(url.pathname);
+    if (rawMatch) return `https://raw.githubusercontent.com/${rawMatch[1]}/${rawMatch[2]}/${rawMatch[3]}`;
+    return null; // repo/tree/blob URLs are handled by the GitHub installer
+  }
+  return url.href;
 }
 
 /* ================================================================ /project */
@@ -1696,6 +1770,221 @@ export async function handleMemoryCommand(ctx: TgCtx, args: string): Promise<voi
   await showMemoryMenu(ctx);
 }
 
+/* ================================================================ /files */
+
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function mediaName(meta: { kind: string; file_name: string | null; id: string }): string {
+  return meta.file_name || `${meta.kind}-${meta.id}.bin`;
+}
+
+async function showFilesList(ctx: TgCtx): Promise<void> {
+  const rows = await listMediaFiles(ctx.db, ctx.ownerId, 30);
+  if (!rows.length) {
+    await sendHtml(ctx, tr(ctx, 'files.empty', { limit: sizeLabel(MAX_MEDIA_BYTES) }));
+    return;
+  }
+  const lines = rows.map((r) =>
+    tr(ctx, 'files.item', {
+      id: htmlEscape(r.id),
+      kind: htmlEscape(r.kind),
+      name: htmlEscape(clip(r.file_name ?? '—', 60)),
+      size: sizeLabel(Number(r.size ?? 0)),
+      date: htmlEscape(String(r.created_at ?? '').slice(0, 16).replace('T', ' ')),
+    }),
+  );
+  await sendHtml(ctx, tr(ctx, 'files.title', { count: rows.length, lines: lines.join('\n'), hint: tr(ctx, 'files.hint') }));
+}
+
+export async function handleFilesCommand(ctx: TgCtx, args: string): Promise<void> {
+  const raw = args.trim();
+  const first = (raw.split(/\s+/)[0] ?? '').toLowerCase();
+  const rest = raw.slice(first.length).trim();
+  if (!first || first === 'list' || first === 'ls') {
+    await showFilesList(ctx);
+    return;
+  }
+  if (first === 'send' || first === 'get' || first === 'resend') {
+    if (!rest) {
+      await sendHtml(ctx, tr(ctx, 'files.usage'));
+      return;
+    }
+    const item = await getMediaWithData(ctx.db, ctx.ownerId, rest);
+    if (!item) {
+      await sendHtml(ctx, tr(ctx, 'files.not_found', { id: htmlEscape(rest) }));
+      return;
+    }
+    const name = mediaName(item);
+    try {
+      const bytes = base64ToBytes(item.data_b64);
+      await ctx.api.sendMedia(ctx.chatId, String(item.kind), name, bytes, item.mime ?? 'application/octet-stream');
+      await sendHtml(ctx, tr(ctx, 'files.sent', { name: htmlEscape(name) }));
+    } catch (error) {
+      if (error instanceof BudgetExceededError) throw error;
+      await sendHtml(
+        ctx,
+        tr(ctx, 'files.send_failed', {
+          name: htmlEscape(name),
+          reason: htmlEscape(safeErrorText(error, ctxSecrets(ctx), 200)),
+        }),
+      );
+    }
+    return;
+  }
+  if (first === 'delete' || first === 'remove' || first === 'del') {
+    if (!rest) {
+      await sendHtml(ctx, tr(ctx, 'files.usage'));
+      return;
+    }
+    const meta = await getMediaMeta(ctx.db, ctx.ownerId, rest);
+    if (!meta) {
+      await sendHtml(ctx, tr(ctx, 'files.not_found', { id: htmlEscape(rest) }));
+      return;
+    }
+    await deleteMediaFile(ctx.db, ctx.ownerId, meta.id);
+    await sendHtml(ctx, tr(ctx, 'files.deleted', { id: htmlEscape(meta.id), name: htmlEscape(mediaName(meta)) }));
+    return;
+  }
+  if (first === 'info' || first === 'show') {
+    if (!rest) {
+      await sendHtml(ctx, tr(ctx, 'files.usage'));
+      return;
+    }
+    const meta = await getMediaMeta(ctx.db, ctx.ownerId, rest);
+    if (!meta) {
+      await sendHtml(ctx, tr(ctx, 'files.not_found', { id: htmlEscape(rest) }));
+      return;
+    }
+    await sendHtml(
+      ctx,
+      tr(ctx, 'files.info', {
+        id: htmlEscape(meta.id),
+        name: htmlEscape(mediaName(meta)),
+        kind: htmlEscape(meta.kind),
+        mime: htmlEscape(meta.mime ?? 'application/octet-stream'),
+        size: sizeLabel(Number(meta.size ?? 0)),
+        date: htmlEscape(String(meta.created_at ?? '').slice(0, 16).replace('T', ' ')),
+      }),
+    );
+    return;
+  }
+  await sendHtml(ctx, tr(ctx, 'files.hint'));
+}
+
+/* ================================================================ /mcp */
+
+function mcpToolNames(row: { tools_json: string }): string[] {
+  return parseMcpTools(row).map((t) => t.name);
+}
+
+export async function showMcpList(ctx: TgCtx): Promise<void> {
+  const rows = await listMcpServers(ctx.db, ctx.ownerId);
+  if (!rows.length) {
+    await sendHtml(ctx, tr(ctx, 'mcp.empty'));
+    return;
+  }
+  const lines: string[] = [];
+  for (const row of rows) {
+    const tools = mcpToolNames(row);
+    const status = row.enabled !== 1 ? '⛔ disabled' : row.last_status === 'ok' ? '✅ ready' : row.last_status === 'error' ? '⚠️ error' : '• not refreshed';
+    lines.push(
+      `• <b>${htmlEscape(row.name)}</b> (<code>${htmlEscape(row.id)}</code>) — ${status}\n  <code>${htmlEscape(clip(row.url, 120))}</code>\n  tools (${tools.length}): ${tools.length ? htmlEscape(tools.slice(0, 20).join(', ')) : '—'}${row.last_error ? `\n  <i>${htmlEscape(clip(row.last_error, 180))}</i>` : ''}`,
+    );
+  }
+  await sendHtml(ctx, tr(ctx, 'mcp.list', { count: rows.length, lines: lines.join('\n'), hint: tr(ctx, 'mcp.hint') }));
+}
+
+export async function handleMcpCommand(ctx: TgCtx, args: string): Promise<void> {
+  const raw = args.trim();
+  const first = (raw.split(/\s+/)[0] ?? '').toLowerCase();
+  const rest = raw.slice(first.length).trim();
+  if (!first || first === 'list' || first === 'status') {
+    await showMcpList(ctx);
+    return;
+  }
+  if (first === 'add' || first === 'new') {
+    await startMcpAdd(ctx);
+    return;
+  }
+  if (first === 'remove' || first === 'delete') {
+    if (!rest) {
+      await sendHtml(ctx, tr(ctx, 'mcp.hint'));
+      return;
+    }
+    const server = await getMcpServer(ctx.db, ctx.ownerId, rest);
+    if (!server) {
+      await sendHtml(ctx, tr(ctx, 'mcp.not_found', { name: htmlEscape(rest) }));
+      return;
+    }
+    await deleteMcpServer(ctx.db, ctx.ownerId, server.id);
+    await sendHtml(ctx, tr(ctx, 'mcp.removed', { name: htmlEscape(server.name), id: htmlEscape(server.id) }));
+    return;
+  }
+  if (first === 'enable' || first === 'disable') {
+    if (!rest) {
+      await sendHtml(ctx, tr(ctx, 'mcp.hint'));
+      return;
+    }
+    const server = await getMcpServer(ctx.db, ctx.ownerId, rest);
+    if (!server) {
+      await sendHtml(ctx, tr(ctx, 'mcp.not_found', { name: htmlEscape(rest) }));
+      return;
+    }
+    const enable = first === 'enable';
+    await setMcpServerEnabled(ctx.db, ctx.ownerId, server.id, enable);
+    await sendHtml(ctx, tr(ctx, enable ? 'mcp.enabled' : 'mcp.disabled', { name: htmlEscape(server.name), id: htmlEscape(server.id) }));
+    return;
+  }
+  if (first === 'refresh' || first === 'test' || first === 'tools') {
+    if (rest) {
+      const server = await getMcpServer(ctx.db, ctx.ownerId, rest);
+      if (!server) {
+        await sendHtml(ctx, tr(ctx, 'mcp.not_found', { name: htmlEscape(rest) }));
+        return;
+      }
+      if (!ctx.budget.canAfford(7)) {
+        await sendHtml(ctx, tr(ctx, 'mcp.budget_low'));
+        return;
+      }
+      try {
+        const { tools } = await refreshMcpServer({ db: ctx.db, ownerId: ctx.ownerId, server, budget: ctx.budget, box: ctx.box });
+        const list = tools.length
+          ? tools.slice(0, 40).map((t) => `• <code>${htmlEscape(t.name)}</code>${t.description ? ` — ${htmlEscape(clip(t.description, 120))}` : ''}`).join('\n')
+          : tr(ctx, 'mcp.no_tools');
+        await sendHtml(ctx, tr(ctx, 'mcp.refreshed', { name: htmlEscape(server.name), id: htmlEscape(server.id), count: tools.length, list }));
+      } catch (error) {
+        await sendError(ctx, error);
+      }
+      return;
+    }
+    const rows = await listMcpServers(ctx.db, ctx.ownerId);
+    if (!rows.length) {
+      await sendHtml(ctx, tr(ctx, 'mcp.empty'));
+      return;
+    }
+    const lines: string[] = [];
+    for (const row of rows) {
+      if (!ctx.budget.canAfford(8)) {
+        lines.push(`• ${row.id}: skipped (request budget used up — run /mcp refresh ${row.id} again)`);
+        break;
+      }
+      try {
+        const { tools } = await refreshMcpServer({ db: ctx.db, ownerId: ctx.ownerId, server: row, budget: ctx.budget, box: ctx.box });
+        lines.push(`• ${row.id}: ok — ${tools.length} tool(s)`);
+      } catch (error) {
+        lines.push(`• ${row.id}: ${safeErrorText(error, ctxSecrets(ctx), 160)}`);
+      }
+    }
+    await sendHtml(ctx, tr(ctx, 'mcp.refreshed_all', { lines: htmlEscape(lines.join('\n')) }));
+    return;
+  }
+  await sendHtml(ctx, tr(ctx, 'mcp.hint'));
+}
+
 /* ================================================================ command router */
 
 const KNOWN_COMMANDS = new Set([
@@ -1717,6 +2006,8 @@ const KNOWN_COMMANDS = new Set([
   'project',
   'session',
   'memory',
+  'mcp',
+  'files',
 ]);
 
 export function parseCommand(text: string): { cmd: string; args: string } | null {
@@ -1799,6 +2090,12 @@ export async function handleCommand(ctx: TgCtx, text: string): Promise<void> {
       return;
     case 'memory':
       await handleMemoryCommand(ctx, args);
+      return;
+    case 'mcp':
+      await handleMcpCommand(ctx, args);
+      return;
+    case 'files':
+      await handleFilesCommand(ctx, args);
       return;
     default:
       await sendHtml(ctx, tr(ctx, 'cmd.unknown'));

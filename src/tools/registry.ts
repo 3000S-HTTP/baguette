@@ -11,6 +11,8 @@ import type { ToolCallRecord } from '../db/types.js';
 import { dataTools } from './data.tools.js';
 import { githubTools } from './github.tools.js';
 import { memoryTools } from './memory.tools.js';
+import { mcpTools } from './mcp.tools.js';
+import { McpError, McpServerError } from '../mcp/servers.js';
 import { orchestrationTools, renderPlan } from './orchestration.tools.js';
 import { skillsTools } from './skills.tools.js';
 import { webTools } from './web.tools.js';
@@ -26,6 +28,7 @@ const ALL: ToolDef[] = [
   ...dataTools,
   ...memoryTools,
   ...skillsTools,
+  ...mcpTools,
   ...orchestrationTools,
 ];
 
@@ -102,7 +105,9 @@ function isExpectedUserError(error: unknown): error is Error {
     error instanceof GitHubError ||
     error instanceof UrlError ||
     error instanceof PatchError ||
-    error instanceof ProviderError
+    error instanceof ProviderError ||
+    error instanceof McpError ||
+    error instanceof McpServerError
   );
 }
 

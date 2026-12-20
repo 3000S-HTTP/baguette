@@ -50,9 +50,10 @@ src/
 │  ├─ http.ts               validatePublicUrl (SSRF), validateProviderBaseUrl, fetchText with hop validation
 │  ├─ text.ts               escapeHtml, stripTags, slugify, clip, normalizeWhitespace, …
 │  ├─ diff.ts               Unified diff generation + patch application (bounded)
-│  └─ tar.ts                Bounded .tar.gz extraction (for GitHub repo import)
+│  ├─ tar.ts                Bounded .tar.gz extraction (for GitHub repo import)
+│  └─ zip.ts                Minimal ZIP reader (stored + deflate) for DOCX/XLSX/PPTX text extraction
 ├─ db/
-│  ├─ types.ts              Row types (ProviderRow, RunRow, RunState, …)
+│  ├─ types.ts              Row types (ProviderRow, RunRow, RunState, MediaFileRow, McpServerRow, …)
 │  ├─ repo.ts               Data access helpers (all owner-scoped)
 │  └─ bootstrap.ts          Seeds settings, 6 agent profiles, 8 built-in skills once per owner
 ├─ agent/
@@ -62,13 +63,13 @@ src/
 │  ├─ engine.ts             runSlice: lease, agent loop, tools, approvals, retries, delivery
 │  └─ sweeper.ts            runSweep: resume due runs in cron invocations + prune dedupe rows
 ├─ providers/
-│  ├─ types.ts              ProviderMessage/ChatRequest/ChatResult, ProviderError, header validation, redaction
-│  ├─ openai.ts             /chat/completions adapter
-│  ├─ anthropic.ts          /messages adapter (content blocks, role merging)
-│  ├─ responses.ts          /responses adapter (input items)
+│  ├─ types.ts              ProviderMessage/ProviderImage/ChatRequest/ChatResult, ProviderError, header validation, redaction
+│  ├─ openai.ts             /chat/completions adapter (text + image_url data URLs)
+│  ├─ anthropic.ts          /messages adapter (content blocks incl. base64 images, role merging)
+│  ├─ responses.ts          /responses adapter (input items incl. input_image)
 │  └─ registry.ts           callAdapter, callProvider (retry/backoff/budget), listProviderModels
 ├─ tools/
-│  ├─ names.ts              TOOL_NAMES (35 canonical names), SKILL_META_TOOLS
+│  ├─ names.ts              TOOL_NAMES (40 canonical names), SKILL_META_TOOLS
 │  ├─ schema.ts             Tiny JSON-schema builder/validator + argument coercion
 │  ├─ types.ts              ToolDefinition, ToolContext, ToolResult/ExecutionResult
 │  ├─ registry.ts           prepareToolCall (validate/allow/approval), runToolSafely, providerToolSpecs
@@ -77,7 +78,8 @@ src/
 │  ├─ github.tools.ts       github_* (6 tools; writes gated by approval)
 │  ├─ data.tools.ts         calc, json_query, json_format, regex_tool, text_codec, js_check, diff_text
 │  ├─ memory.tools.ts       memory_save, memory_search
-│  ├─ skills.tools.ts       skill_list, skill_load, skill_unload
+│  ├─ skills.tools.ts       skill_list, skill_load, skill_unload, skill_create, skill_install_url
+│  ├─ mcp.tools.ts          mcp_list, mcp_refresh, mcp_call
 │  └─ orchestration.tools.ts update_plan, env_capabilities
 ├─ execution/adapter.ts     Capability/adapter registry (honest availability, incl. unavailable ones)
 ├─ workspace/service.ts     Project/file/change service with limits
@@ -85,18 +87,25 @@ src/
 ├─ skills/
 │  ├─ parser.ts             SKILL.md frontmatter parser (yaml package)
 │  ├─ builtin.ts            8 built-in SKILL.md texts
-│  └─ manager.ts            D1 upsert, sanitize, GitHub install, update, reset, manual install
+│  └─ manager.ts            D1 upsert, sanitize, GitHub/URL/upload install, agent create, update, reset
+├─ mcp/
+│  ├─ client.ts             Streamable HTTP JSON-RPC/SSE client (initialize → tools/list → tools/call)
+│  └─ servers.ts            D1 registry, URL/header validation, encrypted headers, tool cache, refresh/call
+├─ media/
+│  ├─ extract.ts            Text/Office extraction, MIME/extension detection, MAX_MEDIA_BYTES
+│  ├─ store.ts              D1 base64 media store, attachment links, image loading for vision
+│  └─ incoming.ts           Incoming media refs, skill-upload detection, UTF-8 caps, upload paths
 ├─ services/github.ts       GitHub REST client (unauthenticated or PAT), raw/codeload fetch
 └─ telegram/
-   ├─ api.ts                TelegramApi (JSON + multipart sendDocument), budget-charged, error-redacting
+   ├─ api.ts                TelegramApi (JSON + multipart media/document sends, getFile/downloadFile), budget-charged
    ├─ i18n.ts               EN/FA strings, t(), guessLanguage
    ├─ context.ts            TgCtx, pending state helpers (15 min TTL), sendHtml/editHtml wrappers
    ├─ keyboards.ts          Inline keyboard builders (confirm, prompt, protocol, pagination…)
    ├─ format.ts             Message formatting helpers
-   ├─ flows.ts              Provider wizard, apikey/baseurl/model/agent/token/skill/project prompts
-   ├─ commands.ts           All slash commands + menu renderers
+   ├─ flows.ts              Provider/skill/MCP wizards, apikey/baseurl/model/agent/token/project prompts
+   ├─ commands.ts           All slash commands + menu renderers (/skill, /mcp, /files)
    ├─ callbacks.ts          Callback router, approvals, confirm dialogs
-   └─ webhook.ts            Webhook verification, handleTelegramWebhook, processUpdate, handleUserText
+   └─ webhook.ts            Webhook verification, handleTelegramWebhook, processUpdate, media dispatch
 ```
 
 ---
@@ -134,8 +143,9 @@ Unexpected exceptions in `fetch` are logged (redacted) and answered with `500 {"
 - Builds a `TgCtx` and dispatches in order:
   1. `callback_query` → `handleCallback`
   2. text starting with `/` → `handleCommand`
-  3. plain text while a pending flow is active → `handlePendingText`
-  4. otherwise plain text → `handleUserText` (agent task)
+  3. any incoming media (photo/document/video/audio/voice/animation/video_note/sticker) → `handleIncomingMedia` (see §11); the caption, if any, is passed along
+  4. plain text while a pending flow is active → `handlePendingText`
+  5. otherwise plain text → `handleUserText` (agent task)
 - `BudgetExceededError` escaping any step is logged and swallowed; nothing else is sent.
 
 `handleUserText`:
@@ -333,7 +343,7 @@ A typical tool step (one model call + one D1-backed tool + persisting two messag
 
 ## 6. Data model (D1)
 
-All tables live in `migrations/0001_initial.sql`. They are additive and idempotent (`CREATE TABLE IF NOT EXISTS`), and every lookup is scoped by `owner_id` or by an id that is verified against the owner.
+All tables live in `migrations/0001_initial.sql` and `migrations/0002_skills_media_mcp.sql`. They are additive and idempotent (`CREATE TABLE IF NOT EXISTS`), and every lookup is scoped by `owner_id` or by an id that is verified against the owner.
 
 | Table | Key columns | Purpose |
 | --- | --- | --- |
@@ -351,7 +361,10 @@ All tables live in `migrations/0001_initial.sql`. They are additive and idempote
 | `project_files` | `(project_id, path)` PK, `content`, `size`, `sha256` | Text files (≤ 200 KB each, ≤ 400 files, ≤ ~4 MB/project) |
 | `project_changes` | `id` PK, `project_id`, `owner_id`, `path`, `action`, `old_sha`, `new_sha`, `old_content`, `new_content`, `diff`, `summary`, `source`, `run_id` | Change history / snapshots for diffs |
 | `memories` | `id` PK, `owner_id`, `scope` (`global`/`project`/`session`), `project_id`, `session_id`, `kind`, `content`, `tags`, `search_text`, `importance`, `source` | Long-term memory |
-| `skills` | `(owner_id, id)` PK, `name`, `description`, `version`, `source`, `source_ref`, `source_commit`, `enabled`, `auto_activate`, `triggers` JSON, `tools` JSON, `files` JSON, `instructions`, `frontmatter` JSON | Skills (built-in, GitHub, manual) |
+| `skills` | `(owner_id, id)` PK, `name`, `description`, `version`, `source`, `source_ref`, `source_commit`, `enabled`, `auto_activate`, `triggers` JSON, `tools` JSON, `files` JSON, `instructions`, `frontmatter` JSON | Skills (built-in, GitHub, manual, upload, URL, agent) |
+| `media_files` | `id` PK, `owner_id`, `kind`, `file_name`, `mime`, `size`, `sha256`, `data_b64`, `project_id`, `session_id`, `created_at` | D1 media store (base64 bytes; ≤ 1.2 MB/file, ≤ 250 files/owner) |
+| `message_attachments` | `(message_id, seq)` PK, `media_id`, `kind`, `mime` | Links stored images to the user message that carries them to vision models (loaded per engine slice) |
+| `mcp_servers` | `(owner_id, id)` PK, `name`, `url`, `headers_enc`, `enabled`, `tools_json` JSON, `last_status`, `last_error`, `last_checked_at`, `created_at`, `updated_at` | MCP servers (≤ 8/owner) with encrypted auth headers and cached `tools/list` |
 | `processed_updates` | `update_id` PK, `received_at` | Webhook dedupe (pruned after 3 days) |
 
 Notable D1-specific choices:
@@ -360,7 +373,7 @@ Notable D1-specific choices:
 - **No FTS5 dependency**: memory ranking is plain SQL + JS scoring over a bounded candidate set.
 - **JSON in TEXT columns** with `parseJson` fallbacks so corrupted/legacy rows degrade gracefully.
 - **Batched writes** everywhere multiple rows must change together.
-- Each row stays well below D1's 2 MB limit because of file (200 KB), skill (64 KB), and tool-result (28 KB persisted) caps.
+- Each row stays well below D1's 2 MB limit because of file (200 KB), skill (64 KB), media (1.2 MB → ~1.6 MB base64, under the 2 MB row cap) and tool-result (28 KB persisted) caps.
 
 ---
 
@@ -448,13 +461,35 @@ R2 is deliberately excluded because it requires a payment method; workspace file
 
 To add a new protocol: implement an adapter in `src/providers/`, add it to the `Protocol` union in `types.ts`, extend `callAdapter` and `listProviderModels`, and add a `pr:<protocol>` button in the Telegram flow.
 
+### Images and vision
+
+`buildProviderMessages(rows, session, imagesByMessage?)` accepts an optional map of message id → `ProviderImage[]` (`{ mime, base64 }`). The engine loads at most `MAX_IMAGES_PER_MESSAGE` (4) attachments for the latest user message once per slice via `getImageAttachmentsForMessages`, then each adapter maps them to its protocol:
+
+- **OpenAI** `/chat/completions`: `content` becomes an array with `{ type: 'image_url', image_url: { url: 'data:<mime>;base64,…' } }` parts followed by the text part.
+- **Anthropic** `/messages`: an `image` block `{ type: 'image', source: { type: 'base64', media_type, data } }` is placed before the text block.
+- **Responses** `/responses`: `input_image` items with a data URL.
+
+Only JPEG/PNG/GIF/WebP are attached (`VISION_IMAGE_MIMES`). Models without vision simply receive text; the prompt still says an image was attached, so BAGUETTE does not claim to have seen it if the provider rejects or ignores the part.
+
+### MCP client (`src/mcp/`)
+
+`McpHttpClient` speaks JSON-RPC 2.0 over **Streamable HTTP**:
+
+1. `initialize` with `protocolVersion: '2025-06-18'`, empty capabilities and `clientInfo { name: 'baguette', version: '1.0.0' }`; stores the negotiated protocol version and `Mcp-Session-Id` response header.
+2. `notifications/initialized` (no id, no response expected).
+3. `tools/list` or `tools/call` with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, plus `MCP-Protocol-Version` and `Mcp-Session-Id` once known.
+4. Parses either a JSON body or an SSE stream (`data:` lines, one JSON-RPC message per event) and maps JSON-RPC errors to `McpError`; request timeout defaults to 15 s and is clamped to 2–25 s. A fresh initialize handshake runs per client instance, so the Worker is stateless between invocations.
+
+`servers.ts` owns the D1 registry: URL validation (`https`, public host, no credentials/query/fragment rules from `validatePublicUrl`), header validation (`Name: Value`, max 12, 5 KB total, managed/hop-by-hop names rejected), AES-256-GCM encryption of headers, `tools_json` cache, `refreshMcpServer` (handshake + tools/list, persists status/error) and `callMcpTool` (handshake + tools/call, returns text/JSON content and `isError`). The registry is capped at 8 servers per owner. The agent sees `mcp_list`, `mcp_refresh` and `mcp_call`; all output is labelled as untrusted external data in the tool description and system prompt.
+
 ---
 
 ## 10. Tools layer
 
 - `ToolDefinition` (`src/tools/types.ts`) declares `name`, `group`, `description`, `parameters` (schema), optional `needsApproval`, and `execute(ctx, args, call)`.
 - `src/tools/registry.ts` holds `TOOL_MAP`, `providerToolSpecs(names)` (JSON-schema function specs for the model), `prepareToolCall` (name in effective set + schema validation + approval lookup) and `runToolSafely` (executes and converts exceptions/budget errors into error results without crashing the run).
-- Tools receive a rich `ToolContext` (`env, cfg, db, budget, box, ownerId, run, session, agent, project, language, state, plan, githubToken, skillState, outgoing, refreshSkills, applySkillToggle, …`). Workspace tools operate on the run's project (`projects`/`project_files`/`project_changes`); `file_send` pushes `{ path, content }` into `state.outgoing` for delivery with the final answer.
+- There are **40 canonical tools**: 13 workspace, 2 web, 6 GitHub, 7 deterministic/data, 2 memory, 5 skills (`skill_list`, `skill_load`, `skill_unload`, `skill_create`, `skill_install_url`), 3 MCP and 2 orchestration. The `TOOL_BUDGET_ESTIMATE` table pre-charges known costs (`skill_create:6`, `skill_install_url:5`, `mcp_list:3`, `mcp_refresh:8`, `mcp_call:9`) before a call so the engine can yield cleanly instead of exceeding the hard budget.
+- Tools receive a rich `ToolContext` (`env, cfg, db, budget, box, ownerId, run, session, agent, project, language, state, plan, githubToken, skillState, outgoing, refreshSkills, applySkillToggle, reloadSkills, …`). Workspace tools operate on the run's project (`projects`/`project_files`/`project_changes`); `file_send` pushes `{ path, content }` into `state.outgoing` for delivery with the final answer.
 - `update_plan` writes structured plan steps to the run (`runs.plan`); its arguments and rendered result are shown (up to ~1.4 KB / ~1.8 KB) in the step-by-step narration so the owner sees the checklist change.
 - Adding a tool: pick a canonical name in `src/tools/names.ts`, implement the definition in the appropriate `*.tools.ts`, register it in `registry.ts`, add it to the relevant agent profiles' tool lists (and optionally a built-in skill), and add tests.
 
@@ -462,9 +497,10 @@ To add a new protocol: implement an adapter in `src/providers/`, add it to the `
 
 ## 11. Telegram layer
 
-- **`TelegramApi`** wraps Bot API calls (`sendMessage`, `sendPlain`, `editMessageText`, `editPlain`, `deleteMessage`, `answerCallbackQuery`, `sendChatAction`, `sendDocument`). Each call charges the budget; errors are redacted; `sendDocument` sends `FormData` with a sanitized filename and truncated caption. Webhook registration and info are handled separately by `scripts/set-webhook.mjs`.
+- **`TelegramApi`** wraps Bot API calls (`sendMessage`, `sendPlain`, `editMessageText`, `editPlain`, `deleteMessage`, `answerCallbackQuery`, `sendChatAction`, `sendDocument`, `sendPhoto`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendVideoNote`, `sendSticker`, `sendMedia`, `getFile`, `downloadFile`). Each call charges the budget; errors are redacted; multipart sends use a sanitized filename and truncated caption. Webhook registration and info are handled separately by `scripts/set-webhook.mjs`.
 - **`TgCtx`** bundles `env, cfg, budget, db, box, api, lang, ownerId, chatId, settings`; helpers `sendHtml`, `editHtml`, `tr(ctx, key, params)` apply HTML escaping and language.
-- **Pending flows** (`flows.ts`) are stored as JSON in the sender chat's `settings.pending_state` (per chat, so accounts never consume each other's text) with a 15-minute TTL and consumed by plain text in `handlePendingText`. Secrets are deleted from chat before validation/saving.
+- **Pending flows** (`flows.ts`) are stored as JSON in the sender chat's `settings.pending_state` (per chat, so accounts never consume each other's text) with a 15-minute TTL and consumed by plain text in `handlePendingText`. Secrets (API keys, GitHub token, MCP headers) are deleted from chat before validation/saving.
+- **Incoming media** (`webhook.ts` → `handleIncomingMedia`): after allowlist and dedupe checks, `extractIncomingMedia` normalizes `photo` (largest size), `document`, `video`, `audio`, `voice`, `animation`, `video_note`, `sticker` into `{ fileId, fileName, mime, size, kind }`. The size is checked against `MAX_MEDIA_BYTES` (1,200,000) **before** `getFile`, then `getFile` + `downloadFile` fetch the bytes. Dispatch order: pending `skill_upload` → text/Office extraction and project import → image attachment + run → other binary stored in D1 with an honest note. Media is base64-encoded into `media_files`; images are linked with `message_attachments` and loaded by the engine per slice.
 - **Commands** (`commands.ts`) parse `/cmd args`, clear pending flows (except `/cancel`, `/skip`), and render menus with inline keyboards. Menus accept an optional `messageId` so a button press edits the existing message in place instead of sending a new one.
 - **Callbacks** (`callbacks.ts`) route by prefix, acknowledge every callback, and enforce small work guards (`budget.canAfford(...)`) so a click never starts work that would immediately fail on budget. Approval decisions resume runs as described in §4.8.
 - **i18n** (`i18n.ts`): all user-facing text is in `{ en, fa }` maps; `t()` substitutes `{name}` parameters and falls back to English; `guessLanguage()` maps Telegram language codes to `fa` or `en`.
@@ -501,7 +537,7 @@ The Telegram layer never executes agent logic itself; it only reads/writes D1 th
 
 ## 14. Known limits and trade-offs
 
-- Text-only workspace (no binary uploads, no R2).
+- **No R2:** text workspace files and uploaded media live in D1 (base64), with hard caps (200 KB/file, 1.2 MB/media, 250 media files). There is no R2, streaming upload or large-file support. Office text is extracted in-Worker; PDFs/audio/video are stored but not analyzed.
 - No streaming model output; instead, each action is narrated as a separate message (tool inputs/outputs are clipped, not streamed) and the final answer edits the last placeholder message. Narration consumes one extra subrequest per message, so long tasks may pause and resume via cron more often.
 - No Python/shell/npm execution; static checks only for JavaScript.
 - GitHub unauthenticated reads are rate-limited per IP; heavy repository work benefits from a token.

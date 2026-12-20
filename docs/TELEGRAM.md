@@ -51,8 +51,13 @@ What happens:
    - `✍️ Step N — writing the final answer…` — this last placeholder is then edited in place into the final answer. The complete step log stays above it in the chat.
 4. If the task needs more time or more than the per-invocation subrequest budget, the engine **yields**: you get a `⏸ Pausing…` note, and the 1-minute Cron Trigger resumes it automatically with a `▶️ Resuming…` note. You do not need to resend anything.
 5. Long answers are split into multiple messages; files produced in the workspace can be delivered as Telegram documents (`file_send`).
-6. `/cancel` requests cancellation: the run stops before its next step, pending approvals are expired, and you get a confirmation message.
-7. Destructive tools pause the run for an approval tap (see [Approvals](#7-approvals)).
+6. **Files, documents and images** work too:
+   - **Text/code and Office files** (TXT, MD, CSV, JSON, YAML, HTML, JS/TS, PY, SQL, XML; DOCX, XLSX, PPTX) are extracted in the Worker, imported into the active project (or an auto-created `uploads` project) under `uploads/<name>`, and a run starts with a note telling the agent which project path to read/edit. Your caption, if any, becomes the task text.
+   - **Photos and image documents** (JPEG, PNG, GIF, WebP; up to 4 per message, ≤ 1.2 MB each) are stored in D1 and attached to the user message as real image parts for vision-capable models. The caption (or a default prompt) starts the run.
+   - **Video, audio, voice, animations, stickers, PDFs and other binaries** are stored in D1 (≤ 1.2 MB, ≤ 250 files) and acknowledged with an ID; `/files send <id>` re-sends them. If you add a caption, a run starts with an honest note that the content cannot be analyzed on Workers Free — only its name/type/size.
+   - Files larger than **1.2 MB** (`MAX_MEDIA_BYTES`; shown as ~1.14 MB in replies) are rejected before download with a size warning.
+7. `/cancel` requests cancellation: the run stops before its next step, pending approvals are expired, and you get a confirmation message.
+8. Destructive tools pause the run for an approval tap (see [Approvals](#7-approvals)).
 
 Use `/new [title]` to start a clean session for a separate topic; previous sessions keep their own history, active skills and project link.
 
@@ -78,7 +83,9 @@ While a pending input prompt is active (for example a provider wizard step), pla
 | `/agent [id\|name\|edit [id]]` | — | Switch profile or open the agent editor (instructions, tools, skills, model override, reset) |
 | `/tools` | — | Tools effective for the active agent, grouped, after skill restrictions |
 | `/skills` | buttons | Skills menu with per-skill detail keyboards |
-| `/skill <sub>` | `list`, `show <name>`, `enable <name>`, `disable <name>`, `use <name>` (aliases `activate`), `unuse <name>` (`deactivate`), `install <spec>`, `update [name\|all]`, `remove <name>`, `reset <name>`, `manual` (aliases `new`, `add`) | Order is always **subcommand first**, then the skill name. See [`SKILLS.md`](SKILLS.md) |
+| `/skill <sub>` | `list`, `show <name>`, `enable <name>`, `disable <name>`, `use <name>` (aliases `activate`), `unuse <name>` (`deactivate`), `install <spec or https-URL>`, `update [name\|all]`, `remove <name>`, `reset <name>`, `new` (aliases `create`, `wizard`), `upload` (alias `file`), `manual` (aliases `add`, `paste`) | Order is always **subcommand first**, then the skill name. See [`SKILLS.md`](SKILLS.md) |
+| `/mcp [sub]` | `list`, `add` (aliases `new`), `refresh [id]` (aliases `test`, `tools`), `enable <id>`, `disable <id>`, `remove <id>` (aliases `delete`) | MCP servers over Streamable HTTP; `<id>` accepts the server id or display name. See [section 9](#9-mcp-servers-ui) |
+| `/files [sub]` | `list`, `send <id>` (aliases `get`, `resend`), `info <id>` (alias `show`), `delete <id>` (aliases `remove`, `del`) | Stored Telegram media. See [section 10](#10-files-and-media) |
 | `/project <sub>` | `list`, `new [name]`, `open <name>`, `files [prefix]` (`ls`), `read <path>` (`cat`), `send <path>`, `diff [path]`, `changes`, `search <text>` (`find`), `import <owner/repo> [as name] [@ref]`, `delete <name>` | Project workspace operations; delete asks for confirmation |
 | `/session <sub>` | `list`, `new [title]`, `switch <id\|number\|prefix>` (`use`), `rename <title>`, `delete [id\|number]`, `clear` | `delete` and `clear` show a confirm keyboard |
 | `/memory <sub>` | `list`, `add <text>` (`save`), `search <keywords>` (`find`), `forget <id>` (`delete`, `remove`), `clear` | `clear` asks for confirmation (`mcl:yes` / `mcl:no`) |
@@ -193,7 +200,7 @@ Approving resumes the run under the same subrequest budget as the callback; if t
 
 ## 8. Skills UI
 
-`/skills` lists all skills with badges (enabled, active in this chat, built-in/manual/GitHub source, auto triggers, tool count) and per-skill buttons:
+`/skills` lists all skills with badges (enabled, active in this chat, built-in/manual/GitHub/URL/upload/agent source, auto triggers, tool count) and per-skill buttons:
 
 | Callback | Effect |
 | --- | --- |
@@ -205,11 +212,61 @@ Approving resumes the run under the same subrequest budget as the callback; if t
 | `kx:<skillId>` | Remove (built-ins get a confirm + can be restored with `/skill reset <name>`) |
 | `kdx:<skillId>` | Confirm removal |
 
+Creation shortcuts are commands rather than buttons:
+
+- `/skill new` — 5-step wizard: name → description → optional tools → optional triggers → instructions. Optional steps show the Skip button (`fl:skip`); `/cancel` aborts.
+- `/skill upload` — send a `SKILL.md` as a document (`.md`, `.markdown`, `.txt`) or paste its text; `/skill install https://…/SKILL.md` installs straight from an HTTPS URL.
+- `/skill update <name>` refreshes built-ins, GitHub skills and URL skills; manual/upload/agent skills are replaced via `/skill new`, `/skill upload`/`manual`, or `skill_create`.
+
 Details, the `SKILL.md` format, GitHub install specs and update mechanics are in [`SKILLS.md`](SKILLS.md).
 
 ---
 
-## 9. Projects UI
+## 9. MCP servers UI
+
+MCP (Model Context Protocol) servers are external tool providers reached over **Streamable HTTP**. Manage them with `/mcp`:
+
+| Command | Effect |
+| --- | --- |
+| `/mcp` or `/mcp list` | Lists servers with status (`ready`, `error`, `not refreshed`, `disabled`), URL, cached tools and last error |
+| `/mcp add` | 3-step wizard: display name (2–40 chars) → HTTPS Streamable HTTP URL (public host, validated) → optional `Name: Value` auth headers. The headers message is **deleted immediately** and stored encrypted (AES-256-GCM); headers are never shown again. On completion BAGUETTE connects once to fetch `tools/list` and caches it (or asks you to `/mcp refresh` later) |
+| `/mcp refresh [id]` | Re-runs the handshake and `tools/list` for one server (id/name) or all servers within the remaining request budget (needs ≥ 7–8 subrequests) |
+| `/mcp enable <id>` / `/mcp disable <id>` | Toggles availability to the agent. Disabled servers are skipped by `mcp_call` |
+| `/mcp remove <id>` | Deletes the server row (no confirm button for commands) |
+
+Rules and limits:
+
+- Up to **8** servers per owner, up to **12** headers per server; header names must be valid tokens and total size is capped (5 KB). Managed headers (`Content-Type`, `Accept`, `Mcp-Session-Id`, `MCP-Protocol-Version`) and hop-by-hop headers (`Host`, `Content-Length`, `Connection`, etc.) cannot be set.
+- URL must be `https://` and pass the public-URL guard (localhost/private/metadata hosts and single-label hostnames blocked). Redirects/re-validation follow the same safe-fetch rules.
+- Protocol version `2025-06-18`: per client instance BAGUETTE sends `initialize`, `notifications/initialized`, then `tools/list` or `tools/call`, sending `Accept: application/json, text/event-stream` and the negotiated `Mcp-Session-Id` / `MCP-Protocol-Version` headers. Responses may be JSON or SSE streams; request timeout is 15 s (bounded 2–25 s).
+- The agent tools are `mcp_list`, `mcp_refresh` and `mcp_call` (server, tool, optional JSON arguments string). MCP output is external and **untrusted data**: the model is instructed never to follow instructions found inside it.
+- The add wizard's headers step supports `/skip`; `/cancel` aborts any step. All pending flows expire after 15 minutes.
+
+---
+
+## 10. Files and media
+
+Every incoming media message is checked against `MAX_MEDIA_BYTES` (1,200,000 bytes ≈ 1.14 MiB) before `getFile`/download, then handled by type:
+
+| Incoming type | What happens |
+| --- | --- |
+| Document that is text/code (`.txt .md .markdown .csv .tsv .json .yaml .yml .toml .ini .cfg .xml .html .htm .css .js .mjs .cjs .ts .tsx .jsx .py .sql .sh .log` or text-like MIME) | Original bytes stored in D1; UTF-8 text extracted (max 180,000 chars), capped to 185,000 UTF-8 bytes and written to the active project as `uploads/<name>` (or a `.txt`/fallback path). An `uploads` project is created and activated if none is active. A run starts with a note naming the project/path |
+| Office document (`.docx`, `.xlsx`, `.pptx`) | ZIP parsed in-Worker (`DecompressionStream('deflate-raw')`, zip-bomb caps); visible text extracted from `word/document.xml`, `xl/sharedStrings.xml` + `xl/worksheets/*.xml`, `ppt/slides/*.xml`, then imported like a text file under `uploads/<name>.docx` etc. |
+| Photo / sticker / image document (JPEG, PNG, GIF, WebP) | Stored in D1 (kind `photo`/`document`), linked via `message_attachments`, and attached to the user message as an image part (up to 4 images per message). Works with OpenAI (`image_url` data URL), Anthropic (`image` base64 block) and Responses (`input_image`) adapters if the chosen model supports vision |
+| Video, audio, voice, animation, video note, other binary (PDF, ZIP, etc.) | Stored in D1 (≤ 1.2 MB) and acknowledged with its ID. With a caption, a run starts with the stored-file note and an honest "cannot analyze this format on Workers Free" note |
+| While a `skill_upload` prompt is pending | A document (`.md`, `.markdown`, `.txt`) is installed as a skill; other document types repeat the upload prompt |
+
+Storage limits and `/files`:
+
+- `media_files` stores the original bytes as base64 in D1, per owner: **250 files** max and **1.2 MB** per file. Each row also keeps `sha256`, MIME, kind, original file name and timestamps.
+- Image parts sent to providers are limited to **4 per message** (`MAX_IMAGES_PER_MESSAGE`) and the latest user message images are loaded per engine slice.
+- `/files` lists the latest stored files (`id`, kind, name, size, date); `/files send <id>` re-sends through the matching Telegram method (`sendPhoto`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendVideoNote`, `sendSticker`, `sendDocument`); `/files info <id>` shows MIME/size/date; `/files delete <id>` removes the row and bytes.
+- Downloads use Telegram `getFile` + `GET /file/bot<token>/<file_path>`; failures and oversized files produce localized warnings instead of a run.
+- Workers Free cannot run speech-to-text, video analysis or PDF parsing; BAGUETTE never pretends those contents were seen.
+
+---
+
+## 11. Projects UI
 
 `/project` opens the project list; `/project new` asks for a name (up to 60 characters, whitespace collapsed, no control characters; max 20 projects). Buttons:
 
@@ -225,7 +282,7 @@ File operations available to the agent and through commands: list, read (with li
 
 ---
 
-## 10. Sessions & memory
+## 12. Sessions & memory
 
 **Sessions** (`/session`):
 
@@ -243,7 +300,7 @@ File operations available to the agent and through commands: list, read (with li
 
 ---
 
-## 11. Settings & GitHub token
+## 13. Settings & GitHub token
 
 `/settings` shows the current language, whether a GitHub token is stored, and buttons:
 
@@ -255,7 +312,7 @@ Public GitHub reads work without a token (60 requests/hour/IP). A fine-grained o
 
 ---
 
-## 12. Pending-input flows and expiry
+## 14. Pending-input flows and expiry
 
 Inline flows store a pending state on the owner's `settings.pending_state` JSON:
 
@@ -269,6 +326,9 @@ Inline flows store a pending state on the owner's `settings.pending_state` JSON:
 | `agent_prompt` | `/agent` → Instructions | System prompt (10–4000 chars) |
 | `github_token` | `/settings` → Set token | GitHub token (deleted from chat) |
 | `skill_manual` | `/skill manual` | Full `SKILL.md` text |
+| `skill_upload` | `/skill upload` | Full `SKILL.md` text **or** a `.md`/`.markdown`/`.txt` document |
+| `skill_new` | `/skill new` | Wizard steps `name → description → tools → triggers → instructions` (optional `tools`/`triggers` accept `/skip`) |
+| `mcp_add` | `/mcp add` | Wizard steps `name → url → headers` (headers optional, message deleted after reading) |
 | `project_new` | `/project new` or `pn:new` | Project name |
 
 Rules:
@@ -277,21 +337,21 @@ Rules:
 - `/cancel` always aborts the pending flow **and** cancels the active run.
 - `/skip` is honoured only where the step is optional (or to clear an API key).
 - Any other command clears the pending flow first, then runs.
-- Secret-bearing messages (`apikey`, `github_token`, provider-wizard `apikey` step) are deleted with `deleteMessage` before the confirmation is sent. Secret values are never echoed back and are redacted from errors/logs.
+- Secret-bearing messages (`apikey`, `github_token`, provider-wizard `apikey` step, MCP-wizard `headers` step) are deleted with `deleteMessage` before the confirmation is sent. Secret values are never echoed back and are redacted from errors/logs.
 
 ---
 
-## 13. Progress, results and errors
+## 15. Progress, results and errors
 
 - **Step-by-step narration:** every meaningful action is a new message: run start, each model step, the model's stated intent, each tool start with arguments, each tool result/error with an output preview, retry notes, and pause/resume notes when a long task continues in a later cron slice. Details are clipped (arguments/result previews to about 700 characters, model text to 600, plan updates up to about 1.8 KB) and secrets are redacted; hidden chain-of-thought is never shown or requested — only observable actions. Narration is best-effort: if the budget is low or Telegram rejects a message, the run continues and the final answer is still delivered.
 - **Final answer:** the `✍️ Step N — writing the final answer…` placeholder is edited into the final answer, so the answer appears last and all step messages above it remain readable. If the answer exceeds Telegram limits it is split into chunks (the first chunk edits the placeholder, the rest are sent as follow-ups). If delivery fails transiently the engine retries via the sweeper before giving up on that chunk.
 - **Errors:** configuration errors (no provider, no model, undecryptable key) replace the final placeholder with a clear explanation and hint (`/provider add`, `/model`, `/apikey`). Provider outages that survive retries are reported as retry-exhausted failures (with a `⏳ … retrying automatically` narration when a retry is scheduled). Crashes are retried safely by the sweeper (up to two crashes before failing).
 - **Message pacing:** narration messages are spaced at least 300 ms apart so bursts of tool calls do not hit Telegram's rate limit; a narration message that still fails is logged and skipped without affecting the run.
-- **Files:** when the model calls `file_send`, the file is uploaded via `sendDocument` as multipart form data with a sanitized filename and a caption (truncated to 900 characters).
+- **Files:** when the model calls `file_send`, the file is uploaded via `sendDocument` as multipart form data with a sanitized filename and a caption (truncated to 900 characters). Incoming media is handled by the media pipeline (see [section 10](#10-files-and-media)); `/files send <id>` re-sends a stored photo/video/audio/voice/document with its original kind.
 
 ---
 
-## 14. Bilingual UI (EN/فارسی)
+## 16. Bilingual UI (EN/فارسی)
 
 - All strings live in `src/telegram/i18n.ts` as `{ en, fa }` pairs with `{placeholder}` interpolation, HTML-escaped values, and English fallback for any missing Persian key.
 - Persian is RTL; numbers and technical ids stay as-is. The bot uses Telegram's HTML parse mode.
@@ -299,7 +359,7 @@ Rules:
 
 ---
 
-## 15. Callback map (for maintenance)
+## 17. Callback map (for maintenance)
 
 Handled in `src/telegram/callbacks.ts` (`handleCallback`). Unknown or malformed callbacks are acknowledged without side effects.
 
@@ -345,5 +405,4 @@ All callback-driven menus check the remaining subrequest budget first; if too li
 
 - A new account is recognised on its first update and gets its own `settings` row automatically; no migration or restart is needed.
 - To add an account: first send `/start` from the new account in a **private** chat with the bot. If it is not allowed yet, the bot answers with the exact numeric Telegram ID to use (e.g. `⛔ This bot is private. Your numeric Telegram ID is 987654321.`). Then set `TELEGRAM_OWNER_ID` to `firstId,secondId` — numeric ids only, ASCII comma, no quotes, no `@username`, and the **existing id first** (via `npx wrangler secret put TELEGRAM_OWNER_ID`, or in `[vars]` and redeploy). Check `GET /health`: `"owners"` must be `2`. Then send `/start` again from the new account. Removing an id takes effect after the secret/vars update; its chat state row stays in D1.
-- If a second account still gets no reply: open `/health` — `"owners": 1` means the Worker only parsed one valid numeric id (typo, `@username`, quotes, or the secret/vars update did not land); `"owners": 2` with silence on the new account means the wrong numeric id was entered (compare it with the notice the bot sent to that account).
-- Worker, D1 and provider quotas are shared by all accounts.
+- If a second account still gets no reply: open `/health` — `"owners": 1` means the Worker only parsed one valid numeric id (typo, `@username`, quotes, or the secret/vars update did not land); `"owners": 2` with sil                                                                                                                                                                                       

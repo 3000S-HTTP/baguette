@@ -1,7 +1,7 @@
 import { clip, clipMiddle } from '../core/text.js';
 import { parseJson } from '../core/db.js';
 import type { AgentRow, Language, MessageRow, ProjectRow, RunRow, SessionRow, ToolCallRecord } from '../db/types.js';
-import type { ProviderMessage, ProviderToolCall } from '../providers/types.js';
+import type { ProviderImage, ProviderMessage, ProviderToolCall } from '../providers/types.js';
 import type { SkillState } from '../tools/types.js';
 import type { SkillRow } from '../db/types.js';
 import { rowTools, clipSkillInstructions } from './skillContext.js';
@@ -150,7 +150,11 @@ function parseToolCalls(raw: string | null | undefined): ToolCallRecord[] {
  * - Leading non-user messages are dropped so providers always see a user turn first.
  * - Very long tool outputs are middle-clipped in the prompt only (the database keeps the full text).
  */
-export function buildProviderMessages(rows: MessageRow[], session: Pick<SessionRow, 'summary_upto' | 'summary'>): ProviderMessage[] {
+export function buildProviderMessages(
+  rows: MessageRow[],
+  session: Pick<SessionRow, 'summary_upto' | 'summary'>,
+  imagesByMessage?: Map<string, ProviderImage[]>,
+): ProviderMessage[] {
   const filtered = rows
     .filter((r) => !(session.summary && r.seq <= session.summary_upto))
     .sort((a, b) => a.seq - b.seq);
@@ -159,7 +163,9 @@ export function buildProviderMessages(rows: MessageRow[], session: Pick<SessionR
   while (i < filtered.length) {
     const row = filtered[i]!;
     if (row.role === 'user') {
-      out.push({ role: 'user', content: clip(row.content || '(empty message)', 12_000) });
+      const images = imagesByMessage?.get(row.id);
+      const content = clip(row.content || (images?.length ? '(image)' : '(empty message)'), 12_000);
+      out.push(images && images.length ? { role: 'user', content, images } : { role: 'user', content });
       i++;
       continue;
     }

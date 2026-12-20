@@ -33,6 +33,14 @@ function toOpenAiMessages(messages: ProviderMessage[]): unknown[] {
     if (m.role === 'tool') {
       return { role: 'tool', tool_call_id: m.toolCallId, content: m.content };
     }
+    if (m.role === 'user' && m.images && m.images.length) {
+      const parts: unknown[] = [];
+      if (m.content) parts.push({ type: 'text', text: m.content });
+      for (const img of m.images) {
+        parts.push({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.dataB64}` } });
+      }
+      return { role: 'user', content: parts };
+    }
     return { role: m.role, content: m.content };
   });
 }

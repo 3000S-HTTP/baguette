@@ -3,7 +3,20 @@ import { TOOL_NAMES } from '../tools/names.js';
 /** Built-in agent profiles. Each has its own instructions, tool allowlist and skill permissions. */
 
 const ALL = [...TOOL_NAMES];
-const META = ['update_plan', 'memory_save', 'memory_search', 'skill_list', 'skill_load', 'skill_unload', 'env_capabilities'];
+const META = [
+  'update_plan',
+  'memory_save',
+  'memory_search',
+  'skill_list',
+  'skill_load',
+  'skill_unload',
+  'skill_create',
+  'skill_install_url',
+  'mcp_list',
+  'mcp_call',
+  'mcp_refresh',
+  'env_capabilities',
+];
 const WEB = ['web_search', 'web_fetch'];
 const WS_READ = ['project_list', 'file_list', 'file_read', 'file_search', 'project_diff', 'project_changes'];
 const WS_WRITE = ['project_create', 'project_open', 'file_write', 'file_edit', 'file_patch', 'file_delete', 'file_send'];

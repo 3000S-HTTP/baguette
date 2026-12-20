@@ -45,9 +45,11 @@ import type {
 import {
   ProviderError,
   type ChatResult,
+  type ProviderImage,
   type ProviderMessage,
   type ResolvedProvider,
 } from '../providers/types.js';
+import { getImageAttachmentsForMessages } from '../media/store.js';
 import { callProvider as callProviderFn } from '../providers/registry.js';
 import { listSkills } from '../skills/manager.js';
 import { prepareToolCall, providerToolSpecs, runToolSafely } from '../tools/registry.js';
@@ -97,6 +99,11 @@ const TOOL_BUDGET_ESTIMATE: Record<string, number> = {
   skill_unload: 4,
   memory_save: 4,
   memory_search: 4,
+  skill_create: 6,
+  skill_install_url: 5,
+  mcp_list: 3,
+  mcp_refresh: 8,
+  mcp_call: 9,
 };
 
 class YieldSignal {
@@ -233,6 +240,7 @@ export async function runSlice(deps: EngineDeps, runId: string): Promise<SliceRe
   let agentRow: AgentRow = null as unknown as AgentRow;
   let project: ProjectRow | null = null;
   let hist: MessageRow[] = [];
+  let sliceImagesByMessage: Map<string, ProviderImage[]> | null = null;
   let sessionReady = false;
 
   /* ------------------------------------------------------------- release helpers */
@@ -351,6 +359,11 @@ export async function runSlice(deps: EngineDeps, runId: string): Promise<SliceRe
       }
       await ctx.refreshSkills();
       return { changed: changed || sessionChanged, note: `Skill "${row.id}" ${active ? 'activated' : 'deactivated'}.` };
+    },
+    reloadSkills: async () => {
+      skillsRows = await listSkills(db, ownerId);
+      skillsLoaded = true;
+      await ctx.refreshSkills();
     },
   };
 
@@ -1157,9 +1170,15 @@ export async function runSlice(deps: EngineDeps, runId: string): Promise<SliceRe
 
       const systemPrompt = await ensureSystemPrompt();
       const contextRows = hist.slice(-cfg.maxHistory);
+      let imagesByMessage: Map<string, ProviderImage[]> | undefined = sliceImagesByMessage ?? undefined;
+      if (!imagesByMessage) {
+        const userIds = contextRows.filter((r) => r.role === 'user').map((r) => r.id);
+        imagesByMessage = await getImageAttachmentsForMessages(db, ownerId, userIds);
+        sliceImagesByMessage = imagesByMessage;
+      }
       const providerMessages: ProviderMessage[] = [
         { role: 'system', content: systemPrompt },
-        ...buildProviderMessages(contextRows, sess),
+        ...buildProviderMessages(contextRows, sess, imagesByMessage),
       ];
       const toolSpecs = providerToolSpecs(ctx.skillState.effectiveTools);
       const timeoutMs =

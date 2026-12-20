@@ -17,7 +17,15 @@ import {
 } from '../db/repo.js';
 import type { ProviderRow } from '../db/types.js';
 import { createProject, validateProjectName } from '../workspace/service.js';
-import { installManualSkill, SkillError } from '../skills/manager.js';
+import { createAgentSkill, getSkill, installManualSkill, SkillError } from '../skills/manager.js';
+import { TOOL_NAMES } from '../tools/names.js';
+import {
+  createMcpServer,
+  McpError,
+  refreshMcpServer,
+  validateMcpHeaders,
+  validateMcpServerUrl,
+} from '../mcp/servers.js';
 import type { InlineKeyboard, TelegramButton } from './api.js';
 import { t, type Lang } from './i18n.js';
 import { escapeHtml } from './format.js';
@@ -28,6 +36,7 @@ import {
   ensureSession,
   htmlEscape,
   pendingOf,
+  sendError,
   sendHtml,
   setPending,
   tr,
@@ -308,6 +317,303 @@ export async function chooseProtocol(ctx: TgCtx, protocol: string, messageId: nu
   await editHtml(ctx, messageId, tr(ctx, 'flow.apikey'), { replyMarkup: promptKeyboard(ctx.lang, true) });
 }
 
+/* --------------------------------------------------------------- skill-create wizard */
+
+export type SkillNewDraft = PendingState & {
+  kind: 'skill_new';
+  step: 'name' | 'description' | 'tools' | 'triggers' | 'instructions';
+  name?: string;
+  description?: string;
+  tools?: string;
+  triggers?: string;
+};
+
+function splitSkillList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\s,،]+/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+async function saveSkillDraft(ctx: TgCtx, draft: SkillNewDraft, patch: Partial<SkillNewDraft>): Promise<SkillNewDraft> {
+  const next: SkillNewDraft = { ...draft, ...patch };
+  const { expires_at: _drop, ...rest } = next;
+  void _drop;
+  await setPending(ctx, rest);
+  return next;
+}
+
+function skillStepHtml(ctx: TgCtx, step: string): string {
+  const toolsList = TOOL_NAMES.join(', ');
+  switch (step) {
+    case 'name':
+      return tr(ctx, 'skill.wizard.name');
+    case 'description':
+      return tr(ctx, 'skill.wizard.description');
+    case 'tools':
+      return tr(ctx, 'skill.wizard.tools', { tools: htmlEscape(toolsList.slice(0, 1800)) });
+    case 'triggers':
+      return tr(ctx, 'skill.wizard.triggers');
+    case 'instructions':
+      return tr(ctx, 'skill.wizard.instructions');
+    default:
+      return tr(ctx, 'skill.wizard.name');
+  }
+}
+
+export async function startSkillNew(ctx: TgCtx): Promise<void> {
+  await setPending(ctx, { kind: 'skill_new', step: 'name' });
+  await sendHtml(ctx, skillStepHtml(ctx, 'name'), { replyMarkup: promptKeyboard(ctx.lang, false) });
+}
+
+async function sendSkillStep(ctx: TgCtx, step: string): Promise<void> {
+  const optional = step === 'tools' || step === 'triggers';
+  await sendHtml(ctx, skillStepHtml(ctx, step), { replyMarkup: promptKeyboard(ctx.lang, optional) });
+}
+
+async function finishSkillNew(ctx: TgCtx, draft: SkillNewDraft): Promise<void> {
+  try {
+    const result = await createAgentSkill({
+      db: ctx.db,
+      ownerId: ctx.ownerId,
+      name: String(draft.name ?? ''),
+      description: String(draft.description ?? ''),
+      instructions: String(draft.instructions ?? ''),
+      tools: splitSkillList(draft.tools),
+      triggers: splitSkillList(draft.triggers),
+      overwrite: true,
+    });
+    await clearPending(ctx);
+    const s = result.skill;
+    const warnings = s.warnings.length ? s.warnings.map((w) => `• ${escapeHtml(w)}`).join('\n') : '';
+    await sendHtml(
+      ctx,
+      tr(ctx, 'skill.wizard.done', {
+        name: htmlEscape(s.name),
+        updated: s.updated ? 'updated' : 'new',
+        tools: htmlEscape(s.tools === null ? tr(ctx, 'skill.tools_none') : s.tools.join(', ') || '—'),
+        warnings,
+      }),
+    );
+  } catch (error) {
+    if (error instanceof SkillError) {
+      await clearPending(ctx);
+      await sendHtml(ctx, tr(ctx, 'cmd.error', { reason: htmlEscape(error.message) }));
+      return;
+    }
+    throw error;
+  }
+}
+
+async function handleSkillNewText(ctx: TgCtx, draft: SkillNewDraft, raw: string): Promise<void> {
+  switch (draft.step) {
+    case 'name': {
+      const name = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (name.length < 2 || name.length > 64) {
+        await sendHtml(ctx, tr(ctx, 'skill.wizard.invalid_name'));
+        return;
+      }
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      const existing = slug ? await getSkill(ctx.db, ctx.ownerId, slug) : null;
+      if (existing && existing.source === 'builtin') {
+        await sendHtml(ctx, tr(ctx, 'skill.wizard.builtin_name', { name: htmlEscape(existing.id) }));
+        return;
+      }
+      await saveSkillDraft(ctx, draft, { name, step: 'description' });
+      await sendSkillStep(ctx, 'description');
+      return;
+    }
+    case 'description': {
+      const description = raw.replace(/\s+/g, ' ').trim();
+      if (description.length < 8 || description.length > 1024) {
+        await sendHtml(ctx, tr(ctx, 'skill.wizard.invalid_description'));
+        return;
+      }
+      await saveSkillDraft(ctx, draft, { description, step: 'tools' });
+      await sendSkillStep(ctx, 'tools');
+      return;
+    }
+    case 'tools': {
+      const value = /^(none|no|-|skip)$/i.test(raw) ? '' : raw.slice(0, 1200);
+      await saveSkillDraft(ctx, draft, { tools: value, step: 'triggers' });
+      await sendSkillStep(ctx, 'triggers');
+      return;
+    }
+    case 'triggers': {
+      const value = /^(none|no|-|skip)$/i.test(raw) ? '' : raw.slice(0, 400);
+      await saveSkillDraft(ctx, draft, { triggers: value, step: 'instructions' });
+      await sendSkillStep(ctx, 'instructions');
+      return;
+    }
+    case 'instructions': {
+      const instructions = raw.replace(/\r\n/g, '\n').trim();
+      if (instructions.length < 20) {
+        await sendHtml(ctx, tr(ctx, 'skill.wizard.invalid_instructions'));
+        return;
+      }
+      const next = await saveSkillDraft(ctx, draft, { instructions });
+      await finishSkillNew(ctx, next);
+      return;
+    }
+    default:
+      await clearPending(ctx);
+      return;
+  }
+}
+
+export async function skipSkillNew(ctx: TgCtx, draft: SkillNewDraft): Promise<boolean> {
+  if (draft.step === 'tools') {
+    await saveSkillDraft(ctx, draft, { tools: '', step: 'triggers' });
+    await sendSkillStep(ctx, 'triggers');
+    return true;
+  }
+  if (draft.step === 'triggers') {
+    await saveSkillDraft(ctx, draft, { triggers: '', step: 'instructions' });
+    await sendSkillStep(ctx, 'instructions');
+    return true;
+  }
+  return false;
+}
+
+/* --------------------------------------------------------------- MCP server add wizard */
+
+export type McpAddDraft = PendingState & {
+  kind: 'mcp_add';
+  step: 'name' | 'url' | 'headers';
+  name?: string;
+  url?: string;
+  headers?: string;
+};
+
+async function saveMcpDraft(ctx: TgCtx, draft: McpAddDraft, patch: Partial<McpAddDraft>): Promise<McpAddDraft> {
+  const next: McpAddDraft = { ...draft, ...patch };
+  const { expires_at: _drop, ...rest } = next;
+  void _drop;
+  await setPending(ctx, rest);
+  return next;
+}
+
+function mcpStepPrompt(ctx: TgCtx, step: string): { html: string; keyboard: InlineKeyboard } | null {
+  switch (step) {
+    case 'name':
+      return { html: tr(ctx, 'mcp.wizard.name'), keyboard: promptKeyboard(ctx.lang, false) };
+    case 'url':
+      return { html: tr(ctx, 'mcp.wizard.url'), keyboard: promptKeyboard(ctx.lang, false) };
+    case 'headers':
+      return { html: tr(ctx, 'mcp.wizard.headers'), keyboard: promptKeyboard(ctx.lang, true) };
+    default:
+      return null;
+  }
+}
+
+async function sendMcpStep(ctx: TgCtx, step: string): Promise<void> {
+  const prompt = mcpStepPrompt(ctx, step);
+  if (prompt) await sendHtml(ctx, prompt.html, { replyMarkup: prompt.keyboard });
+}
+
+export async function startMcpAdd(ctx: TgCtx): Promise<void> {
+  await setPending(ctx, { kind: 'mcp_add', step: 'name' });
+  await sendMcpStep(ctx, 'name');
+}
+
+async function finishMcpAdd(ctx: TgCtx, draft: McpAddDraft): Promise<void> {
+  const name = String(draft.name ?? '');
+  const url = String(draft.url ?? '');
+  const parsedHeaders = validateMcpHeaders(draft.headers ?? '');
+  if (parsedHeaders.error) {
+    await sendHtml(ctx, tr(ctx, 'mcp.wizard.invalid_headers', { reason: htmlEscape(parsedHeaders.error) }));
+    return;
+  }
+  let server;
+  try {
+    server = await createMcpServer({ db: ctx.db, ownerId: ctx.ownerId, name, url, headers: parsedHeaders.headers, box: ctx.box });
+  } catch (error) {
+    await clearPending(ctx);
+    await sendError(ctx, error);
+    return;
+  }
+  await clearPending(ctx);
+  let toolsLine = tr(ctx, 'mcp.added_not_refreshed');
+  if (ctx.budget.canAfford(7)) {
+    try {
+      const { tools } = await refreshMcpServer({ db: ctx.db, ownerId: ctx.ownerId, server, budget: ctx.budget, box: ctx.box });
+      toolsLine = tools.length
+        ? tr(ctx, 'mcp.added_tools', {
+            count: tools.length,
+            list: htmlEscape(tools.slice(0, 25).map((t) => `• ${t.name}`).join('\n')),
+          })
+        : tr(ctx, 'mcp.added_no_tools');
+    } catch (error) {
+      const reason = error instanceof McpError || error instanceof Error ? error.message : 'connection failed';
+      toolsLine = tr(ctx, 'mcp.added_refresh_failed', { reason: htmlEscape(safeErrorText(reason, ctxSecrets(ctx), 220)) });
+    }
+  }
+  await sendHtml(
+    ctx,
+    tr(ctx, 'mcp.added', {
+      name: htmlEscape(server.name),
+      id: htmlEscape(server.id),
+      url: htmlEscape(server.url),
+      tools: toolsLine,
+    }),
+  );
+}
+
+async function handleMcpAddText(ctx: TgCtx, draft: McpAddDraft, raw: string, msgId: number): Promise<void> {
+  switch (draft.step) {
+    case 'name': {
+      const name = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (name.length < 2 || name.length > 40) {
+        await sendHtml(ctx, tr(ctx, 'mcp.wizard.invalid_name'));
+        return;
+      }
+      await saveMcpDraft(ctx, draft, { name, step: 'url' });
+      await sendMcpStep(ctx, 'url');
+      return;
+    }
+    case 'url': {
+      let url: string;
+      try {
+        url = validateMcpServerUrl(raw);
+      } catch (error) {
+        await sendHtml(ctx, tr(ctx, 'mcp.wizard.invalid_url', { reason: htmlEscape(safeErrorText(error, ctxSecrets(ctx), 220)) }));
+        return;
+      }
+      await saveMcpDraft(ctx, draft, { url, step: 'headers' });
+      await sendMcpStep(ctx, 'headers');
+      return;
+    }
+    case 'headers': {
+      // Headers frequently contain API tokens: remove the message from the chat right away.
+      await ctx.api.deleteMessage(ctx.chatId, msgId);
+      const parsed = validateMcpHeaders(raw);
+      if (parsed.error) {
+        await sendHtml(ctx, tr(ctx, 'mcp.wizard.invalid_headers', { reason: htmlEscape(safeErrorText(parsed.error, ctxSecrets(ctx), 220)) }));
+        return;
+      }
+      const headerText = Object.entries(parsed.headers)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\n');
+      const next = await saveMcpDraft(ctx, draft, { headers: headerText });
+      await finishMcpAdd(ctx, next);
+      return;
+    }
+    default:
+      await clearPending(ctx);
+      return;
+  }
+}
+
+export async function skipMcpAdd(ctx: TgCtx, draft: McpAddDraft): Promise<boolean> {
+  if (draft.step === 'headers') {
+    const next = await saveMcpDraft(ctx, draft, { headers: '' });
+    await finishMcpAdd(ctx, next);
+    return true;
+  }
+  return false;
+}
+
 /* --------------------------------------------------------------- other pending flows */
 
 async function applyCustomModel(ctx: TgCtx, state: PendingState, raw: string): Promise<void> {
@@ -446,7 +752,14 @@ export async function handlePendingText(ctx: TgCtx, text: string, msgId: number)
       await sendHtml(ctx, tr(ctx, 'set.github_saved'));
       return true;
     }
-    case 'skill_manual': {
+    case 'skill_new':
+      await handleSkillNewText(ctx, pending as SkillNewDraft, raw);
+      return true;
+    case 'mcp_add':
+      await handleMcpAddText(ctx, pending as McpAddDraft, raw, msgId);
+      return true;
+    case 'skill_manual':
+    case 'skill_upload': {
       try {
         const { skill } = await installManualSkill(ctx.db, ctx.ownerId, text);
         await clearPending(ctx);
@@ -527,6 +840,12 @@ export async function handleSkip(ctx: TgCtx): Promise<boolean> {
     await updateProvider(ctx.db, ctx.ownerId, provider.id, { api_key_enc: null });
     await sendHtml(ctx, tr(ctx, 'flow.apikey_cleared', { name: htmlEscape(provider.name) }));
     return true;
+  }
+  if (pending.kind === 'skill_new') {
+    return skipSkillNew(ctx, pending as SkillNewDraft);
+  }
+  if (pending.kind === 'mcp_add') {
+    return skipMcpAdd(ctx, pending as McpAddDraft);
   }
   return false;
 }

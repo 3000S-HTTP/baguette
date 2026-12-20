@@ -207,7 +207,7 @@ describe('built-in, manual and GitHub skills in D1', () => {
 
     await expect(installManualSkill(h.db, h.ownerId, 'bad text')).rejects.toThrow(SkillError);
     const manual = (await getSkill(h.db, h.ownerId, 'release-notes-writer'))!;
-    await expect(updateSkill({ db: h.db, cfg: h.cfg, ownerId: h.ownerId, skill: manual, budget: h.budget, token: null })).rejects.toThrow(/Manual skills/);
+    await expect(updateSkill({ db: h.db, cfg: h.cfg, ownerId: h.ownerId, skill: manual, budget: h.budget, token: null })).rejects.toThrow(/Manual, uploaded and agent-created/);
   });
 
   it('installs skills from a public GitHub repository and updates them by commit', async () => {

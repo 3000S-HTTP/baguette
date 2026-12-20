@@ -3,6 +3,8 @@ import type { ResolvedConfig } from '../env.js';
 import type { Budget } from '../core/budget.js';
 import { Db, nowIso, parseJson } from '../core/db.js';
 import { normalizeWhitespace, slugify } from '../core/text.js';
+import { safeFetchText, validatePublicUrl, UrlError } from '../core/http.js';
+import { stringify as stringifyYaml } from 'yaml';
 import type { SkillFile, SkillRow } from '../db/types.js';
 import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS } from './builtin.js';
 import { SkillParseError, parseSkillMd, type SkillMeta } from './parser.js';
@@ -437,16 +439,25 @@ export async function installManualSkill(
   content: string,
   fallbackName?: string,
 ): Promise<{ skill: InstalledSkillInfo }> {
+  return installSkillText(db, ownerId, content, { source: 'manual', sourceRef: null, fallbackName });
+}
+
+async function installSkillText(
+  db: Db,
+  ownerId: string,
+  content: string,
+  opts: { source: 'manual' | 'upload' | 'url' | 'agent'; sourceRef: string | null; fallbackName?: string },
+): Promise<{ skill: InstalledSkillInfo }> {
   let meta: SkillMeta;
   try {
-    meta = parseSkillMd(content, { fallbackName });
+    meta = parseSkillMd(content, { fallbackName: opts.fallbackName });
   } catch (error) {
     throw new SkillError(error instanceof Error ? error.message : 'Invalid SKILL.md');
   }
   const skill = sanitizeParsed(meta, [{ path: 'SKILL.md', content }]);
   const existing = await getSkill(db, ownerId, skill.slug);
   await db.batch([
-    skillUpsertStatement(db, ownerId, skill, { source: 'manual', sourceRef: null, sourceCommit: null, overwrite: true }),
+    skillUpsertStatement(db, ownerId, skill, { source: opts.source, sourceRef: opts.sourceRef, sourceCommit: null, overwrite: true }),
   ]);
   return {
     skill: {
@@ -461,7 +472,125 @@ export async function installManualSkill(
   };
 }
 
-/** Updates a single skill. Built-ins are restored from code; GitHub skills are re-fetched at their ref. */
+/** Installs a SKILL.md that was uploaded as a Telegram document. */
+export async function installUploadedSkill(db: Db, ownerId: string, content: string, fileName?: string | null): Promise<{ skill: InstalledSkillInfo }> {
+  return installSkillText(db, ownerId, content, {
+    source: 'upload',
+    sourceRef: fileName ? String(fileName).slice(0, 120) : 'SKILL.md',
+    fallbackName: fileName ? String(fileName).replace(/\.md$/i, '') : undefined,
+  });
+}
+
+/** Fetches a raw SKILL.md over HTTPS from a public URL and installs it (source: url). */
+export async function installSkillFromUrl(args: {
+  db: Db;
+  ownerId: string;
+  url: string;
+  budget: Budget;
+  onlySkillName?: string;
+}): Promise<{ skill: InstalledSkillInfo; url: string }> {
+  let parsed: URL;
+  try {
+    parsed = validatePublicUrl(args.url.trim());
+  } catch (error) {
+    throw new SkillError(error instanceof UrlError ? error.message : 'Invalid skill URL.');
+  }
+  if (parsed.protocol !== 'https:') throw new SkillError('Skill URL must use https://.');
+  let result;
+  try {
+    result = await safeFetchText(args.budget, parsed.href, {
+      maxBytes: 120_000,
+      accept: 'text/plain, text/markdown, application/octet-stream;q=0.8, */*;q=0.5',
+    });
+  } catch (error) {
+    if (error instanceof UrlError) throw new SkillError(error.message);
+    throw error;
+  }
+  if (!result.ok) throw new SkillError(`The URL returned HTTP ${result.status} — nothing was installed.`);
+  const contentType = result.contentType.toLowerCase();
+  if (contentType && !/text\/|markdown|json|xml|octet-stream|plain/.test(contentType)) {
+    throw new SkillError(`The URL did not return a text SKILL.md file (content-type: ${contentType.split(';')[0]}).`);
+  }
+  const installed = await installSkillText(args.db, args.ownerId, result.text, {
+    source: 'url',
+    sourceRef: result.finalUrl || parsed.href,
+  });
+  if (args.onlySkillName && installed.skill.name !== args.onlySkillName) {
+    throw new SkillError(`The URL now defines skill "${installed.skill.name}" instead of "${args.onlySkillName}".`);
+  }
+  return { skill: installed.skill, url: result.finalUrl || parsed.href };
+}
+
+/**
+ * Creates or updates an agent-authored skill from structured fields.
+ * Built-in skills are never overwritten; other existing skills require overwrite=true unless they were created by the agent.
+ */
+export async function createAgentSkill(args: {
+  db: Db;
+  ownerId: string;
+  name: string;
+  description: string;
+  instructions: string;
+  tools?: string[] | null;
+  triggers?: string[] | null;
+  version?: string | null;
+  overwrite?: boolean;
+}): Promise<{ skill: InstalledSkillInfo; content: string }> {
+  const name = String(args.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const description = String(args.description ?? '').replace(/\s+/g, ' ').trim();
+  const instructions = String(args.instructions ?? '').replace(/\r\n/g, '\n').trim();
+  if (name.length < 2 || name.length > 64) throw new SkillError('Skill name must be 2-64 characters.');
+  if (description.length < 8) throw new SkillError('Skill description must be at least 8 characters.');
+  if (description.length > 1024) throw new SkillError('Skill description must be at most 1024 characters.');
+  if (instructions.length < 20) throw new SkillError('Skill instructions must be at least 20 characters — explain the workflow clearly.');
+  if (instructions.length > 60_000) throw new SkillError('Skill instructions are larger than 60 KB.');
+  const tools = (args.tools ?? [])
+    .map((t) => String(t).trim().toLowerCase())
+    .filter((t) => t.length > 0)
+    .slice(0, 60);
+  const triggers = (args.triggers ?? [])
+    .map((t) => String(t).trim().toLowerCase())
+    .filter((t) => t.length > 0)
+    .slice(0, 16);
+  const frontmatter: Record<string, unknown> = { name, description };
+  if (args.version && String(args.version).trim()) frontmatter.version = String(args.version).trim().slice(0, 40);
+  if (tools.length) frontmatter.tools = tools;
+  if (triggers.length) frontmatter.triggers = triggers;
+  const content = `---\n${stringifyYaml(frontmatter).trimEnd()}\n---\n\n${instructions}\n`;
+  let meta: SkillMeta;
+  try {
+    meta = parseSkillMd(content, { fallbackName: name });
+  } catch (error) {
+    throw new SkillError(error instanceof Error ? error.message : 'Invalid skill definition.');
+  }
+  const existing = await getSkill(args.db, args.ownerId, meta.slug);
+  if (existing) {
+    if (existing.source === 'builtin') {
+      throw new SkillError(`"${existing.id}" is a built-in skill and cannot be overwritten. Choose a different skill name.`);
+    }
+    if (existing.source !== 'agent' && !args.overwrite) {
+      throw new SkillError(`Skill "${existing.id}" already exists (source: ${existing.source}). Pass overwrite=true only if the owner asked to replace it.`);
+    }
+  }
+  const skill = sanitizeParsed(meta, [{ path: 'SKILL.md', content }]);
+  await args.db.batch([
+    skillUpsertStatement(args.db, args.ownerId, skill, { source: 'agent', sourceRef: null, sourceCommit: null, overwrite: true }),
+  ]);
+  return {
+    content,
+    skill: {
+      name: skill.slug,
+      description: skill.description,
+      version: skill.version,
+      tools: skill.tools,
+      fileCount: 1,
+      updated: Boolean(existing),
+      warnings: skill.warnings,
+    },
+  };
+}
+
+/** Updates a single skill. Built-ins are restored from code; GitHub/URL skills are re-fetched. */
 export async function updateSkill(args: {
   db: Db;
   cfg: ResolvedConfig;
@@ -485,13 +614,21 @@ export async function updateSkill(args: {
     const installed = result.skills[0];
     return installed ? `Updated "${installed.name}" from ${result.repo} (commit ${result.commit.slice(0, 7)}).` : `No changes for "${skill.id}".`;
   }
-  throw new SkillError('Manual skills cannot be refreshed from a remote source. Reinstall the SKILL.md text or remove the skill.');
+  if (skill.source === 'url') {
+    if (!skill.source_ref) throw new SkillError('Skill has no saved URL source reference.');
+    const result = await installSkillFromUrl({ db, ownerId, url: skill.source_ref, budget, onlySkillName: skill.id });
+    return `Updated "${result.skill.name}" from ${result.url}.`;
+  }
+  throw new SkillError('Manual, uploaded and agent-created skills cannot be refreshed from a remote source. Edit or replace them, or remove the skill.');
 }
 
 /** Parses a saved source_ref like "owner/repo/path@ref". */
 export function describeSkillSource(skill: SkillRow): string {
   if (skill.source === 'builtin') return 'built-in';
   if (skill.source === 'github') return skill.source_ref ?? 'github';
+  if (skill.source === 'url') return skill.source_ref ?? 'url';
+  if (skill.source === 'upload') return `uploaded file${skill.source_ref ? ` (${skill.source_ref})` : ''}`;
+  if (skill.source === 'agent') return 'agent-created (D1)';
   if (skill.source === 'manual') return 'manual (D1)';
   return skill.source;
 }

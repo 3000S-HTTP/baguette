@@ -42,7 +42,12 @@ export function toAnthropicMessages(messages: ProviderMessage[]): { system: stri
       continue;
     }
     if (m.role === 'user') {
-      push('user', [{ type: 'text', text: m.content || '(empty)' }]);
+      const blocks: AnthropicBlock[] = [];
+      for (const img of m.images ?? []) {
+        blocks.push({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.dataB64 } });
+      }
+      blocks.push({ type: 'text', text: m.content || (m.images && m.images.length ? 'Describe this image.' : '(empty)') });
+      push('user', blocks);
       continue;
     }
     if (m.role === 'tool') {

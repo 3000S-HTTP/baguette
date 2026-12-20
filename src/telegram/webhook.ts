@@ -11,15 +11,28 @@ import {
   getActiveRunForSession,
   getMeta,
   getSettings,
+  updateSession,
+  updateSettings,
 } from '../db/repo.js';
 import type { SettingsRow } from '../db/types.js';
 import { runSlice } from '../agent/engine.js';
-import { TelegramApi, type TelegramUpdate } from './api.js';
+import { TelegramApi, type TelegramIncomingMessage, type TelegramUpdate } from './api.js';
 import { guessLanguage, t } from './i18n.js';
-import { ensureSession, sendHtml, tr, type TgCtx } from './context.js';
+import { clearPending, ensureSession, htmlEscape, pendingKind, sendHtml, tr, type TgCtx } from './context.js';
 import { handleCallback } from './callbacks.js';
 import { handleCommand } from './commands.js';
 import { handlePendingText } from './flows.js';
+import { decodeUtf8, extractFileText, MAX_MEDIA_BYTES } from '../media/extract.js';
+import {
+  capUtf8Bytes,
+  extractIncomingMedia,
+  looksLikeSkillUpload,
+  uploadProjectPath,
+  type IncomingMediaRef,
+} from '../media/incoming.js';
+import { MediaError, saveMediaFile, VISION_IMAGE_MIMES, type AttachmentInput } from '../media/store.js';
+import { installUploadedSkill, SkillError } from '../skills/manager.js';
+import { createProject, findProject, getProject, putFile } from '../workspace/service.js';
 
 /** Header Telegram sends on every webhook request when `secret_token` is registered. */
 export const WEBHOOK_SECRET_HEADER = 'X-Telegram-Bot-Api-Secret-Token';
@@ -188,12 +201,17 @@ export async function processUpdate(env: Env, cfg: ResolvedConfig, update: Teleg
     if (!msg) return;
     const raw = msg.text ?? msg.caption ?? '';
     const trimmed = raw.trim();
-    if (!trimmed) {
+    const media = extractIncomingMedia(msg);
+    if (!trimmed && !media) {
       await sendHtml(ctx, tr(ctx, 'misc.unsupported'));
       return;
     }
     if (trimmed.startsWith('/')) {
       await handleCommand(ctx, trimmed);
+      return;
+    }
+    if (media) {
+      await handleIncomingMedia(ctx, msg, media, trimmed);
       return;
     }
     const consumed = await handlePendingText(ctx, raw, msg.message_id);
@@ -216,15 +234,21 @@ export async function processUpdate(env: Env, cfg: ResolvedConfig, update: Teleg
   }
 }
 
-/** Creates a run for a normal text message and starts its first engine slice. */
-async function handleUserText(ctx: TgCtx, raw: string): Promise<void> {
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Creates a run for a message (text and/or image attachments) and starts its first engine slice. */
+async function startAgentRun(ctx: TgCtx, raw: string, attachments: AttachmentInput[] = []): Promise<boolean> {
   const text = raw.trim().slice(0, 4096);
-  if (!text) return;
+  if (!text) return false;
   const { session } = await ensureSession(ctx);
   const active = await getActiveRunForSession(ctx.db, session.id);
   if (active) {
     await sendHtml(ctx, tr(ctx, 'eng.busy'));
-    return;
+    return false;
   }
   const newTitle = session.message_count === 0 ? titleFromText(text) : undefined;
   const runId = newId('r', 10);
@@ -245,15 +269,223 @@ async function handleUserText(ctx: TgCtx, raw: string): Promise<void> {
     session,
     text,
     newTitle,
+    attachments,
   );
   try {
     await runSlice({ env: ctx.env, cfg: ctx.cfg, budget: ctx.budget, box: ctx.box, mode: 'webhook' }, run.id);
   } catch (error) {
     if (error instanceof BudgetExceededError) {
       logEvent('webhook.engine_budget', { run_id: run.id }, cfgSecrets(ctx.cfg));
-      return;
+      return true;
     }
     logError('webhook.engine_failed', error, { run_id: run.id }, cfgSecrets(ctx.cfg));
     // The run row already exists in 'queued' (or engine-released) state; the cron sweeper resumes it.
   }
+  return true;
+}
+
+/** Creates a run for a normal text message and starts its first engine slice. */
+async function handleUserText(ctx: TgCtx, raw: string): Promise<void> {
+  await startAgentRun(ctx, raw, []);
+}
+
+/**
+ * Handles an incoming photo/document/video/audio/voice/...:
+ * - `/skill upload` pending → install the uploaded SKILL.md
+ * - text/code and Office files → extract text and import into the active project for the agent
+ * - images → stored in D1 and attached to the user message for a vision-capable model
+ * - everything else → stored in D1 (≤ MAX_MEDIA_BYTES) and re-sendable with /files send <id>
+ */
+export async function handleIncomingMedia(
+  ctx: TgCtx,
+  msg: TelegramIncomingMessage,
+  media: IncomingMediaRef,
+  caption: string,
+): Promise<void> {
+  const displayName = media.fileName ?? `${media.kind}-${msg.message_id}`;
+  if (media.size !== null && media.size > MAX_MEDIA_BYTES) {
+    await sendHtml(ctx, tr(ctx, 'media.too_large', { name: htmlEscape(displayName), limit: formatFileSize(MAX_MEDIA_BYTES) }));
+    return;
+  }
+
+  let bytes: Uint8Array;
+  try {
+    const file = await ctx.api.getFile(media.fileId);
+    if (typeof file.file_size === 'number' && file.file_size > MAX_MEDIA_BYTES) {
+      await sendHtml(ctx, tr(ctx, 'media.too_large', { name: htmlEscape(displayName), limit: formatFileSize(MAX_MEDIA_BYTES) }));
+      return;
+    }
+    if (!file.file_path) {
+      await sendHtml(ctx, tr(ctx, 'media.download_failed', { name: htmlEscape(displayName) }));
+      return;
+    }
+    bytes = await ctx.api.downloadFile(file.file_path);
+  } catch (error) {
+    if (error instanceof BudgetExceededError) throw error;
+    logError('webhook.media_download_failed', error, { update_id: msg.message_id }, cfgSecrets(ctx.cfg));
+    await sendHtml(ctx, tr(ctx, 'media.download_failed', { name: htmlEscape(displayName) }));
+    return;
+  }
+  if (bytes.length > MAX_MEDIA_BYTES) {
+    await sendHtml(ctx, tr(ctx, 'media.too_large', { name: htmlEscape(displayName), limit: formatFileSize(MAX_MEDIA_BYTES) }));
+    return;
+  }
+  if (!bytes.length) {
+    await sendHtml(ctx, tr(ctx, 'media.download_failed', { name: htmlEscape(displayName) }));
+    return;
+  }
+
+  /* 1. Pending `/skill upload`: install SKILL.md from the uploaded document. */
+  if (pendingKind(ctx.settings, 'skill_upload')) {
+    if (!looksLikeSkillUpload(media)) {
+      await sendHtml(ctx, tr(ctx, 'skill.upload_ask'));
+      return;
+    }
+    try {
+      const { skill } = await installUploadedSkill(ctx.db, ctx.ownerId, decodeUtf8(bytes), media.fileName);
+      await clearPending(ctx);
+      const warnings = skill.warnings.length ? skill.warnings.map((w) => `• ${htmlEscape(w)}`).join('\n') : '';
+      await sendHtml(
+        ctx,
+        tr(ctx, 'skill.manual_installed', {
+          name: htmlEscape(skill.name),
+          updated: skill.updated ? 'updated' : 'new',
+          warnings,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof SkillError) {
+        await sendHtml(ctx, tr(ctx, 'skill.manual_invalid', { reason: htmlEscape(error.message) }));
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
+
+  /* 2. Extract text / Office content and store the original bytes in D1. */
+  const extracted = await extractFileText({ fileName: media.fileName, mime: media.mime, bytes });
+  const isImage = media.kind === 'photo' || media.kind === 'sticker' || VISION_IMAGE_MIMES.has(media.mime.toLowerCase());
+  let storedId: string | null = null;
+  let storeError: string | null = null;
+  try {
+    const stored = await saveMediaFile(ctx.db, {
+      ownerId: ctx.ownerId,
+      kind: media.kind,
+      fileName: displayName,
+      mime: media.mime,
+      bytes,
+    });
+    storedId = stored.id;
+  } catch (error) {
+    storeError = error instanceof MediaError ? error.message : 'Could not store this file.';
+    logError('webhook.media_store_failed', error, { kind: media.kind }, cfgSecrets(ctx.cfg));
+  }
+
+  const trimmedCaption = caption.trim().slice(0, 2000);
+
+  /* 3. Text / code / Office documents: import into the active project for the agent. */
+  if (extracted.kind === 'text' || extracted.kind === 'office') {
+    const { session } = await ensureSession(ctx);
+    let project = ctx.settings.active_project_id ? await getProject(ctx.db, ctx.ownerId, ctx.settings.active_project_id) : null;
+    if (!project) {
+      project = await findProject(ctx.db, ctx.ownerId, 'uploads');
+      if (!project) {
+        project = await createProject(ctx.db, ctx.ownerId, { name: 'uploads', description: 'Files uploaded from Telegram' });
+      }
+      await updateSettings(ctx.db, String(ctx.chatId), { active_project_id: project.id });
+      ctx.settings.active_project_id = project.id;
+    }
+    if (session.project_id !== project.id) {
+      await updateSession(ctx.db, ctx.ownerId, session.id, { project_id: project.id });
+      session.project_id = project.id;
+    }
+    const capped = capUtf8Bytes(extracted.text, 185_000);
+    const path = uploadProjectPath(media.fileName, extracted.kind === 'text' ? 'upload.txt' : `upload.${extracted.format}`);
+    let importedPath: string | null = null;
+    let importError: string | null = null;
+    try {
+      const put = await putFile({
+        db: ctx.db,
+        ownerId: ctx.ownerId,
+        project,
+        rawPath: path,
+        content: capped.text,
+        action: 'create',
+        source: 'upload',
+        summary: `Uploaded ${displayName} from Telegram`,
+      });
+      importedPath = put.path;
+    } catch (error) {
+      importError = error instanceof Error ? error.message : 'import failed';
+    }
+    const note = importedPath
+      ? tr(ctx, 'media.imported_note', {
+          name: htmlEscape(displayName),
+          path: htmlEscape(importedPath),
+          project: htmlEscape(project.name),
+          chars: capped.text.length,
+          truncated: extracted.truncated || capped.truncated ? tr(ctx, 'media.truncated_suffix') : '',
+        })
+      : tr(ctx, 'media.import_failed_note', { name: htmlEscape(displayName), reason: htmlEscape(safeErrorText(importError ?? 'unknown', cfgSecrets(ctx.cfg), 160)) });
+    const userText = trimmedCaption ? `${trimmedCaption}\n\n${note}` : note;
+    await startAgentRun(ctx, userText, []);
+    return;
+  }
+
+  /* 4. Images: attach to the user message so vision-capable models can see them. */
+  if (isImage) {
+    if (!storedId) {
+      await sendHtml(ctx, tr(ctx, 'media.store_failed', { name: htmlEscape(displayName), reason: htmlEscape(storeError ?? 'storage error') }));
+      return;
+    }
+    const captionText = trimmedCaption || tr(ctx, 'media.image_prompt');
+    const attachment: AttachmentInput = {
+      mediaId: storedId,
+      kind: media.kind === 'photo' ? 'photo' : 'document',
+      mime: media.mime,
+    };
+    const started = await startAgentRun(ctx, captionText, [attachment]);
+    if (!started && ctx.budget.canAfford(2)) {
+      // No active run could be created (e.g. empty text); acknowledge the stored image.
+      await sendHtml(
+        ctx,
+        tr(ctx, 'media.stored', {
+          name: htmlEscape(displayName),
+          id: storedId,
+          kind: media.kind,
+          size: formatFileSize(bytes.length),
+          hint: tr(ctx, 'media.stored_hint', { id: storedId }),
+        }),
+      );
+    }
+    return;
+  }
+
+  /* 5. Video/audio/voice/PDF/other binary formats: keep in D1 and allow re-sending. */
+  if (!storedId) {
+    await sendHtml(ctx, tr(ctx, 'media.store_failed', { name: htmlEscape(displayName), reason: htmlEscape(storeError ?? 'storage error') }));
+    return;
+  }
+  const storedNote = tr(ctx, 'media.stored_note', {
+    name: htmlEscape(displayName),
+    id: storedId,
+    kind: media.kind,
+    size: formatFileSize(bytes.length),
+  });
+  if (trimmedCaption) {
+    const userText = `${trimmedCaption}\n\n${storedNote}\n${tr(ctx, 'media.non_text_note')}`;
+    await startAgentRun(ctx, userText, []);
+    return;
+  }
+  await sendHtml(
+    ctx,
+    tr(ctx, 'media.stored', {
+      name: htmlEscape(displayName),
+      id: storedId,
+      kind: media.kind,
+      size: formatFileSize(bytes.length),
+      hint: tr(ctx, 'media.stored_hint'),
+    }),
+  );
 }

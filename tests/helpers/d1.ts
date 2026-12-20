@@ -3,7 +3,7 @@
  * Implements the exact D1Database/D1PreparedStatement surface BAGUETTE uses, so the
  * same repositories, engine and Telegram handlers run unmodified in tests.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -127,9 +127,13 @@ class SqliteD1Statement implements D1PreparedStatement {
   }
 }
 
-/** Creates an in-memory database with the initial migration applied. */
+/** Creates an in-memory database with every migration applied in filename order. */
 export function createTestDb(): SqliteD1Database {
   const db = new SqliteD1Database();
-  db.applyFile('migrations/0001_initial.sql');
+  const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../../migrations');
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  for (const name of files) db.applyFile(`migrations/${name}`);
   return db;
 }

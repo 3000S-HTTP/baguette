@@ -31,7 +31,7 @@ export function healthResponse(env: Env): Response {
       service: 'baguette',
       version: '1.0.0',
       // Safe diagnostics: feature markers and how many numeric owner ids parsed (never the ids themselves).
-      features: ['multi-owner', 'live-narration'],
+      features: ['multi-owner', 'live-narration', 'skills-create', 'mcp', 'media', 'vision'],
       owners: parseOwnerIds(env.TELEGRAM_OWNER_ID).length,
       config: status,
       missing,

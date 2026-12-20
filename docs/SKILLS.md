@@ -2,7 +2,7 @@
 
 Skills are OpenCode-style **`SKILL.md`** files (YAML frontmatter + Markdown instructions) stored as text in D1. They let you teach the agent reusable workflows — how to work with GitHub, how to research, how to review code, how your team writes patches — and optionally **restrict which tools are available** while a skill is active.
 
-Everything is managed from Telegram: browse with `/skills`, manage with `/skill …`, or tap buttons.
+Everything is managed from Telegram: browse with `/skills`, manage with `/skill …`, tap buttons, or add skills with `/skill new`, `/skill upload`, `/skill install https://…/SKILL.md` — and let the agent create skills itself with `skill_create`.
 
 ---
 
@@ -48,7 +48,7 @@ triggers: release notes, changelog, what changed
 
 | Field | Required | Rules |
 | --- | --- | --- |
-| `name` | Yes (or a directory name for GitHub installs) | Up to 64 characters; normalized to a slug (lowercase, letters/digits/hyphens, max 40 chars). The slug is the skill's id and unique per owner |
+| `name` | Yes (or a directory name for GitHub installs / file name for uploads) | Up to 64 characters; normalized to a slug (lowercase, letters/digits/hyphens, max 40 chars). The slug is the skill's id and unique per owner |
 | `description` | Recommended | Single line, collapsed whitespace, max 1024 chars. If omitted, the first non-empty line of the body is used |
 | `version` | No | Up to 40 chars |
 | `allowed-tools` (or `allowed_tools`, `tools`) | No | Space- or comma-separated tool names. Only real tool names count; unknown names are dropped with a warning. If **no known tool** remains, the skill does not restrict tools |
@@ -80,7 +80,9 @@ Skills can only reference the canonical tool names (`src/tools/names.ts`):
 
 **Memory:** `memory_save`, `memory_search`
 
-**Skills:** `skill_list`, `skill_load`, `skill_unload`
+**Skills:** `skill_list`, `skill_load`, `skill_unload`, `skill_create`, `skill_install_url`
+
+**MCP:** `mcp_list`, `mcp_refresh`, `mcp_call`
 
 **Orchestration:** `update_plan`, `env_capabilities`
 
@@ -88,7 +90,54 @@ There are no other tools: in particular there is **no Python, shell, npm or subp
 
 ---
 
-## 3. Installing skills from GitHub
+## 3. Creating and adding skills in chat
+
+Four ways to add a skill without touching a repository. All of them go through the same parser and D1 storage as GitHub installs; built-in skills can never be overwritten by any of them.
+
+### 3.1 `/skill new` — guided creation wizard
+
+`/skill new` (aliases `/skill create`, `/skill wizard`) starts a 5-step prompt flow (pending kind `skill_new`, expires after 15 minutes like other prompts; `/cancel` aborts, optional steps have a Skip button or `/skip`):
+
+| Step | Input | Rules |
+| --- | --- | --- |
+| 1/5 name | Short display name | 2–64 characters; slugified to the skill id. If the slug belongs to a built-in skill the wizard rejects it and asks for another name |
+| 2/5 description | What it helps with | 8–1024 characters, whitespace collapsed |
+| 3/5 tools (optional) | Space/comma-separated tool names, or Skip | Unknown names are dropped with a warning; empty means no tool restriction. The prompt lists all valid tool names |
+| 4/5 triggers (optional) | Comma-separated keywords, or Skip | Up to 16 phrases used for automatic suggestion (guidance only) |
+| 5/5 instructions | Workflow text (Markdown ok) | At least 20 characters; max 60 KB |
+
+At the end BAGUETTE builds a `SKILL.md` (YAML frontmatter + instructions) via `createAgentSkill` with source `agent`, saves it to D1, and replies with the skill name and tools. The wizard always uses `overwrite: true`, so reusing the name of a non-builtin skill updates it. The skill is **installed but not active** — use `/skill use <name>` or let the agent load it with `skill_load`.
+
+### 3.2 `/skill upload` — send a `SKILL.md` file
+
+`/skill upload` (aliases `/skill file`) sets a pending `skill_upload` prompt. Then either:
+
+- send the `SKILL.md` as a Telegram **document** (`.md`, `.markdown`, `.txt` — other document types are rejected with the prompt repeated), or
+- paste the full `SKILL.md` text as a normal message.
+
+The file is read (document bytes decoded as UTF-8, max 1.2 MB transport limit; parsed limits as in section 2), installed with source `upload`, and the pending prompt is cleared. On a parse error you get `⚠️ <reason>` and the prompt stays active for a corrected file. The uploaded file name is used as a fallback `name` when frontmatter omits one. If a skill with the same slug already exists it is replaced — except built-ins, which are protected. Uploaded skills cannot be refreshed from a remote; replace them by uploading again.
+
+### 3.3 `/skill install <https URL>` — direct `SKILL.md` install
+
+```
+/skill install https://example.com/skills/release-notes/SKILL.md
+/skill install https://raw.githubusercontent.com/owner/repo/main/skills/foo/SKILL.md
+/skill install https://github.com/owner/repo/raw/main/skills/foo/SKILL.md   # normalized to raw.githubusercontent.com
+```
+
+Rules (`installSkillFromUrl`):
+
+- HTTPS only; public host validated by the same SSRF guard as web fetch (localhost/private/metadata hosts and single-label hostnames blocked; up to 3 redirects, re-validated per hop).
+- Response must be a text-like content type (`text/*`, markdown, JSON, XML or octet-stream) and at most **120 KB**; non-2xx responses install nothing.
+- Parsed and stored with source `url` and `source_ref = final URL`. Re-installing an existing slug updates it in place; built-ins are protected.
+- `/skill update <name>` re-fetches URL skills from their saved URL (and refuses if the URL now defines a different skill name). `/skill update` / `/skill update all` includes built-ins, GitHub skills and URL skills.
+- A `github.com` repo/tree/blob URL that is not a `/raw/` link is handled by the GitHub installer (section 4) instead.
+
+**Agent-side:** if the active agent's tool list includes them, the model can call `skill_create` (name, description, instructions, optional tools/triggers/version, `overwrite` only when the owner asked to replace a non-agent skill) and `skill_install_url` (public HTTPS raw `SKILL.md`). Agent-created skills get source `agent`; the agent may update its own skills freely, but cannot overwrite built-ins or (without `overwrite=true`) manual/upload/URL/GitHub skills. Both tools call `reloadSkills` so the new skill is usable in the same run after `skill_load`.
+
+---
+
+## 4. Installing skills from GitHub
 
 ```
 /skill install owner/repo
@@ -122,7 +171,7 @@ Progress and results are reported in chat: installed skills with version/tool co
 
 ---
 
-## 4. Manual skills (D1 only)
+## 5. Manual skills (D1 only)
 
 ```
 /skill manual
@@ -131,16 +180,16 @@ Progress and results are reported in chat: installed skills with version/tool co
 BAGUETTE prompts for the full `SKILL.md` text. Send the entire file (frontmatter + body) as one message. Rules:
 
 - Max 60 KB of instructions; frontmatter must start and end with `---` lines and be a YAML mapping.
-- `name` is **required** in the frontmatter for manual skills (only GitHub installs derive a fallback name from the directory/repo). `description` may be omitted and is then derived from the body.
+- `name` is **required** in the frontmatter for manual skills (GitHub installs derive a fallback name from the directory/repo and uploads from the file name; agent-created skills always include it). `description` may be omitted and is then derived from the body.
 - On a parse error you get `⚠️ <reason>` and are asked to send a corrected `SKILL.md` or `/cancel`. The prompt stays active.
-- A manual skill with the same slug as an existing one **replaces** it (source becomes `manual (D1)`).
-- Manual skills cannot be updated from a remote; to change one, paste the new text with `/skill manual` again, or remove it.
+- A manual skill with the same slug as an existing non-builtin skill **replaces** it (source becomes `manual`). Built-in slugs are rejected.
+- Manual, uploaded (`upload`), URL (`url`) and agent-created (`agent`) skills cannot be refreshed from a remote; to change a manual/uploaded one, paste or upload the new text again, or remove it. Agent-created skills are updated with `skill_create` (or `/skill new` using the same name); URL skills are refreshed with `/skill update`.
 
 Manual installation needs no network and no GitHub token.
 
 ---
 
-## 5. Managing skills
+## 6. Managing skills
 
 ### Commands
 
@@ -152,11 +201,13 @@ Manual installation needs no network and no GitHub token.
 | `/skill enable <name>` / `/skill disable <name>` | Global on/off for this owner. Disabled skills never activate, never auto-match, and are not injected |
 | `/skill use <name>` (alias `activate`) | Activate in the **current chat/session** (`sessions.active_skills`); persists across runs in that session |
 | `/skill unuse <name>` (alias `deactivate`) | Remove from the session's active list |
-| `/skill install <spec>` | Install/update from GitHub (see above) |
-| `/skill update [name\|all]` | Refresh: built-ins are restored from code; GitHub skills are re-fetched at their saved ref and commit. Manual skills cannot be updated. `all` updates built-ins + GitHub skills within the remaining request budget, skipping any that would exceed it |
+| `/skill install <spec>` | Install/update from GitHub or from a direct HTTPS raw `SKILL.md` URL (see sections 3.3 and 4) |
+| `/skill update [name\|all]` | Refresh: built-ins are restored from code; GitHub skills are re-fetched at their saved ref and commit; URL skills are re-fetched from their saved URL (name must still match). Manual/uploaded/agent skills cannot be updated remotely. `all` updates built-ins + GitHub + URL skills within the remaining request budget, skipping any that would exceed it |
 | `/skill remove <name>` | Delete the skill row (with confirm buttons for buttons flow: `kx:` → `kdx:`) |
 | `/skill reset <name>` | Restore a **built-in** (`source = builtin`) skill to its shipped definition. If a GitHub/manual skill replaced a built-in, remove it first or re-install the built-in |
-| `/skill manual` | Start the paste-`SKILL.md` flow |
+| `/skill new` (aliases `create`, `wizard`) | Start the 5-step creation wizard (section 3.1) |
+| `/skill upload` (alias `file`) | Prompt for a `SKILL.md` document or pasted text (section 3.2) |
+| `/skill manual` (aliases `add`, `paste`) | Start the paste-`SKILL.md` flow (section 5) |
 
 `<name>` accepts the slug or the display name (case-insensitive; `findSkillBySlugOrName`). Subcommand always comes first: `/skill show github`, not `/skill github show`.
 
@@ -173,7 +224,7 @@ In `/skills` and `/skill show`:
 
 ---
 
-## 6. Activation and tool restriction
+## 7. Activation and tool restriction
 
 A skill is **active** in a run when all of these hold:
 
@@ -216,7 +267,7 @@ For each active skill, the engine injects a compact block with the skill name/de
 
 ---
 
-## 7. Authoring tips
+## 8. Authoring tips
 
 - **Write steps, not essays.** 20–60 lines of imperative steps work better than long prose; the model reads the skill on every active turn.
 - **Name the tools you expect.** Listing `allowed-tools` both documents the workflow and prevents accidental destructive tools while the skill is active.
@@ -227,7 +278,7 @@ For each active skill, the engine injects a compact block with the skill name/de
 
 ---
 
-## 8. Storage and data model
+## 9. Storage and data model
 
 Skills live in the `skills` table, one row per `(owner_id, id)`:
 
@@ -235,8 +286,8 @@ Skills live in the `skills` table, one row per `(owner_id, id)`:
 | --- | --- |
 | `id` | Slug (also the primary key within an owner) |
 | `name`, `description`, `version` | Parsed metadata |
-| `source` | `builtin`, `github` or `manual` |
-| `source_ref`, `source_commit` | For GitHub skills: `owner/repo[/path]@ref` and the installed commit SHA |
+| `source` | `builtin`, `github`, `manual`, `upload`, `url` or `agent` |
+| `source_ref`, `source_commit` | For GitHub skills: `owner/repo[/path]@ref` and the installed commit SHA. For URL skills: the final URL. For uploads: the file name. NULL for manual/agent skills |
 | `enabled` | 1 = available; 0 = disabled |
 | `auto_activate` | 1 = triggers may auto-activate it |
 | `triggers` | JSON array of lowercase phrases |

@@ -28,7 +28,7 @@ Requirements:
 - Node.js **22.5+** (the D1 shim uses `node:sqlite`).
 - No global installs; everything comes from `npm install`.
 
-> **Windows/PowerShell tip:** Vitest writes progress/error logs to stderr. Piping output through PowerShell cmdlets can make the shell report `Exit code: 1` even when the summary says `Test Files 8 passed (8)`. Redirect to a file (`npx vitest run > out.log 2>&1`) or rely on the `Test Files` / `Tests` summary lines.
+> **Windows/PowerShell tip:** Vitest writes progress/error logs to stderr. Piping output through PowerShell cmdlets can make the shell report `Exit code: 1` even when the summary says all files passed. Redirect to a file (`npx vitest run > out.log 2>&1`) or rely on the `Test Files` / `Tests` summary lines.
 
 ---
 
@@ -44,18 +44,19 @@ tests/
 ├─ workspace.test.ts   Project & file lifecycle, validation, search, diffs, changes, limits
 ├─ memory.test.ts      Memory save/search/rank/scope/delete/clear
 ├─ skills.test.ts      SKILL.md parser, sanitization, install spec, built-ins/manual/GitHub in D1, updates
-├─ tools.test.ts       Tool registry, schema validation, data tools, workspace/memory/skill/web tools
+├─ features.test.ts    Skill creation/upload/URL installs + wizard, MCP client/wizard, media extraction/store, vision parts, `/files`
+├─ tools.test.ts       Tool registry, schema validation, data tools, workspace/memory/skill/MCP/web tools
 ├─ engine.test.ts      Agent loop, limits/loops/retries, budgets/resume/cancel, approvals, delivery, sweeper
 └─ telegram.test.ts    Worker entry, webhook auth, processUpdate flows, wizards, callbacks, approvals, API transport
 ```
 
-`vitest.config.ts` runs in the `node` environment with a 20 s timeout per test, sequential file order and `restoreMocks: true`.
+`vitest.config.ts` runs in the `node` environment with a 20 s timeout per test, sequential file order and `restoreMocks: true`. The current suite is **9 files / 140 tests**.
 
 ---
 
 ## 3. The in-memory D1 shim (`tests/helpers/d1.ts`)
 
-`SqliteD1Database` implements the subset of the Cloudflare D1 API used by the Worker (`prepare`, `bind`, `first`, `all`, `run`, `batch`, `exec`) on top of Node's built-in `node:sqlite` (`DatabaseSync`). `createTestDb()` creates a fresh `:memory:` database and applies `migrations/0001_initial.sql` statement by statement, so **the real schema is what tests run against**.
+`SqliteD1Database` implements the subset of the Cloudflare D1 API used by the Worker (`prepare`, `bind`, `first`, `all`, `run`, `batch`, `exec`) on top of Node's built-in `node:sqlite` (`DatabaseSync`). `createTestDb()` creates a fresh `:memory:` database and applies **every** `migrations/*.sql` file in filename order (currently `0001_initial.sql` and `0002_skills_media_mcp.sql`) statement by statement, so **the real schema is what tests run against**.
 
 Details worth knowing:
 
@@ -152,7 +153,8 @@ These overrides are resolved in `src/env.ts` and are never needed in production.
 | Workspace | `workspace.test.ts` | project name/path validation, create/list/open/delete, file write/read/edit/patch/delete, search (`instr`), diff vs snapshot, change history, size/count limits |
 | Memory | `memory.test.ts` | save/dedupe, scope filtering, ranking, search, context assembly, forget/clear |
 | Skills | `skills.test.ts` | frontmatter parsing errors, tool/trigger normalization, install spec parsing, built-in seeding, manual install/override, GitHub install via fake API, update by ref/commit, reset, removal |
-| Tools | `tools.test.ts` | registry completeness vs `TOOL_NAMES`, schema validation, `calc`/`json_*`/`regex_tool`/`text_codec`/`js_check`/`diff_text`, workspace/memory/skill tools, web tools with SSRF guards, budget errors |
+| Skills/MCP/media/vision | `features.test.ts` | text + DOCX/XLSX/PPTX extraction without libraries, D1 media store list/delete, incoming media/skill-upload detection and UTF-8 caps, image parts for OpenAI/Anthropic/Responses, stored-image loading by message, agent skill creation + built-in protection, HTTPS `SKILL.md` install/update, `/skill new` wizard and `/skill upload`, MCP URL/header validation + wizard + client JSON/SSE, `/mcp` commands, `/files` list/send/info/delete, oversized-media rejection before `getFile`, voice-note acknowledgement |
+| Tools | `tools.test.ts` | registry completeness vs `TOOL_NAMES`, schema validation, `calc`/`json_*`/`regex_tool`/`text_codec`/`js_check`/`diff_text`, workspace/memory/skill/MCP tools, web tools with SSRF guards, budget errors |
 | Engine | `engine.test.ts` | end-to-end text and tool-call runs, multi-step loops, max steps, loop protection, tool errors, retryable provider failure → requeue → success/failure, budget yield and cron resume, lease contention, crash recovery, cancellation, approvals (approve/deny/expire), chunked delivery/idempotency, sweeper pruning |
 | Telegram | `telegram.test.ts` | `/health` (including `owners` count and feature markers), webhook secret/400/405, owner allowlist (including the private "not allowed" notice with the sender's numeric id, a second allowlisted account sharing data with its own chat state and per-chat pending flow) + dedupe + language guess, every command/menu, plain-text run with progress edit, busy guard, no-provider error, `/new` + `/cancel` + pending expiry, provider wizard + secret deletion/encryption, `/apikey` + `/baseurl` + skip, callbacks/language/close, confirm dialogs, skill flags, manual + GitHub skill install, approval approve/deny end-to-end, `sendDocument` multipart + error redaction |
 

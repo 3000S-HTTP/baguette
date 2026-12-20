@@ -259,3 +259,51 @@ export interface SkillFile {
   path: string;
   content: string;
 }
+
+export type MediaKind = 'photo' | 'document' | 'video' | 'audio' | 'voice' | 'video_note' | 'animation' | 'sticker';
+
+export interface MediaFileRow {
+  id: string;
+  owner_id: string;
+  kind: MediaKind | string;
+  file_name: string | null;
+  mime: string | null;
+  size: number;
+  sha256: string;
+  data_b64: string;
+  project_id: string | null;
+  session_id: string | null;
+  created_at: string;
+}
+
+export type MediaMeta = Omit<MediaFileRow, 'data_b64' | 'owner_id'>;
+
+export interface MessageAttachmentRow {
+  message_id: string;
+  seq: number;
+  media_id: string;
+  kind: string;
+  mime: string;
+  data_b64?: string;
+}
+
+export interface McpToolCache {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpServerRow {
+  id: string;
+  owner_id: string;
+  name: string;
+  url: string;
+  headers_enc: string | null;
+  enabled: number;
+  tools_json: string;
+  last_status: string | null;
+  last_error: string | null;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

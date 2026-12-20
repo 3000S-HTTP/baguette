@@ -8,9 +8,9 @@ BAGUETTE is model- and vendor-agnostic. You add one or more **providers** from T
 
 | Protocol | Wizard label | HTTP endpoint | Auth header | Request shape | Response parsing |
 | --- | --- | --- | --- | --- | --- |
-| `openai` | OpenAI-compatible | `POST {base}/chat/completions` | `Authorization: Bearer <key>` | `messages`, `tools` (`function` tools), `tool_choice: "auto"` | `choices[0].message` (`content`, `tool_calls`), `usage` |
-| `anthropic` | Anthropic-compatible | `POST {base}/messages` | `x-api-key: <key>` + `anthropic-version: 2023-06-01` | `system`, `messages` with content blocks, `tools` (`input_schema`), `max_tokens` required | `content[]` (`text`, `tool_use`), `stop_reason`, `usage` |
-| `responses` | OpenAI Responses | `POST {base}/responses` | `Authorization: Bearer <key>` | `input[]` items (`message`, `function_call`, `function_call_output`), `tools` (function tools), `max_output_tokens` | `output[]` (`message`/`output_text`, `function_call`), `status`, `usage` |
+| `openai` | OpenAI-compatible | `POST {base}/chat/completions` | `Authorization: Bearer <key>` | `messages` (text and `image_url` parts), `tools` (`function` tools), `tool_choice: "auto"` | `choices[0].message` (`content`, `tool_calls`), `usage` |
+| `anthropic` | Anthropic-compatible | `POST {base}/messages` | `x-api-key: <key>` + `anthropic-version: 2023-06-01` | `system`, `messages` with content blocks (`text`, `image`), `tools` (`input_schema`), `max_tokens` required | `content[]` (`text`, `tool_use`), `stop_reason`, `usage` |
+| `responses` | OpenAI Responses | `POST {base}/responses` | `Authorization: Bearer <key>` | `input[]` items (`message` with `input_text`/`input_image`, `function_call`, `function_call_output`), `tools` (function tools), `max_output_tokens` | `output[]` (`message`/`output_text`, `function_call`), `status`, `usage` |
 
 All three run over plain HTTPS JSON (non-streaming). The Worker parses the full JSON response, executes tools locally, and sends the next request in a new HTTP call. There is no SSE streaming, so no long-lived connections are needed.
 
@@ -45,6 +45,23 @@ The path after the base is fixed per protocol. Common examples:
 - **OpenAI-compatible:** tool calls use the classic `tools`/`tool_calls` format; `temperature` and `max_tokens` are only sent when configured, so the provider's own defaults apply otherwise.
 
 The UI displays effective defaults of **temperature 0.4** and **2048 max tokens** when a provider leaves them blank; those are the values the display shows, while the request only contains explicitly configured values (except Anthropic's required `max_tokens`).
+
+### Images (vision)
+
+When you send a photo, BAGUETTE stores it in D1 and attaches it to the user message as a `ProviderImage` (`{ mime, base64 }`). Each adapter converts that to its own wire format:
+
+| Protocol | Image part |
+| --- | --- |
+| `openai` | `content` becomes an array: `{ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }`, then the text part |
+| `anthropic` | `{ "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": "…" } }` before the text block |
+| `responses` | `{ "type": "input_image", "image_url": "data:image/jpeg;base64,…" }` |
+
+Rules:
+
+- Only **JPEG, PNG, GIF and WebP** are attached (`VISION_IMAGE_MIMES`); up to **4 images** per message (`MAX_IMAGES_PER_MESSAGE`).
+- Images are attached to the **latest** user message in the current slice; older images stay in D1 and in the transcript summary but are not re-sent forever.
+- The model must support image input. A text-only model may ignore or reject the part — BAGUETTE never claims to have "seen" an image it did not receive.
+- Other media (PDF, video, audio, voice, archives, Office files) is **not** sent to the model: Office/text is extracted to text, and the rest is stored with an honest note. Workers Free + D1 cannot transcribe audio or analyze video for free.
 
 ---
 

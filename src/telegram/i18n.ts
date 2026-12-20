@@ -110,8 +110,8 @@ export const STRINGS: Record<string, Pair> = {
     fa: '🥖 <b>به BAGUETTE خوش آمدید</b> — ایجنت هوش مصنوعی رایگان شما روی Cloudflare Workers Free.\n\nمی‌توانم در وب جست‌وجو کنم، با فایل‌های پروژه در D1 کار کنم، مخزن‌های گیت‌هاب را بخوانم و وارد کنم، کد جاوااسکریپت را از نظر ساختاری بررسی کنم و نکات مهم را به خاطر بسپارم — همه با ابزارها، تأییدیه‌ها و ویرایش‌ها در همین تلگرام.\n\n<b>شروع سریع</b>\n۱. افزودن سرویس‌دهندهٔ هوش مصنوعی: ‎/provider add‎\n۲. انتخاب مدل: ‎/model‎\n۳. همین حالا پیامی برایم بفرستید.\n\nفرمان‌ها: ‎/help‎ · ‎/status‎ · ‎/settings‎',
   },
   'help.text': {
-    en: '🥖 <b>BAGUETTE — help</b>\n\n<b>Chat</b>\n• Send any text message to start a task.\n• /cancel — stop the current task or input prompt\n• /new — start a new chat session\n• /status — show configuration and current task\n\n<b>AI setup</b>\n• /provider — list / add / default / remove providers\n• /model — choose a model for this chat\n• /apikey — set the API key of a provider (message is deleted after saving)\n• /baseurl — change a provider Base URL\n• /agent — switch or customize agent profiles\n\n<b>Skills &amp; tools</b>\n• /skills — browse skills with buttons\n• /skill list | show | enable | disable | use | unuse | install | update | remove\n• /tools — tools available to the current agent\n\n<b>Projects, memory &amp; settings</b>\n• /project — project workspaces (files, diffs, GitHub import)\n• /session — session list, rename, delete\n• /memory — long-term memory list, search, forget\n• /settings — language, GitHub token\n\n<i>Environment:</i> Cloudflare Workers Free has no shell, Python or npm. BAGUETTE writes, reviews and statically checks code; it never pretends to execute it.',
-    fa: '🥖 <b>BAGUETTE — راهنما</b>\n\n<b>گفت‌وگو</b>\n• برای شروع کار، هر متنی بفرستید.\n• ‎/cancel‎ — توقف کار فعلی یا لغو ورودی در انتظار\n• ‎/new‎ — شروع گفت‌وگوی جدید\n• ‎/status‎ — نمایش تنظیمات و وضعیت کار فعلی\n\n<b>تنظیم هوش مصنوعی</b>\n• ‎/provider‎ — فهرست، افزودن، پیش‌فرض و حذف سرویس‌دهنده‌ها\n• ‎/model‎ — انتخاب مدل برای این گفت‌وگو\n• ‎/apikey‎ — ثبت کلید API سرویس‌دهنده (پیام پس از ذخیره حذف می‌شود)\n• ‎/baseurl‎ — تغییر نشانی Base URL سرویس‌دهنده\n• ‎/agent‎ — تغییر یا شخصی‌سازی ایجنت‌ها\n\n<b>مهارت‌ها و ابزارها</b>\n• ‎/skills‎ — مرور مهارت‌ها با دکمه‌ها\n• ‎/skill list | show | enable | disable | use | unuse | install | update | remove‎\n• ‎/tools‎ — ابزارهای در دسترس ایجنت فعلی\n\n<b>پروژه‌ها، حافظه و تنظیمات</b>\n• ‎/project‎ — پروژه‌ها (فایل‌ها، دیف‌ها، ورود از گیت‌هاب)\n• ‎/session‎ — فهرست، تغییر نام و حذف گفت‌وگوها\n• ‎/memory‎ — فهرست حافظهٔ بلندمدت، جست‌وجو و حذف\n• ‎/settings‎ — زبان و توکن گیت‌هاب\n\n<i>محیط اجرا:</i> در Cloudflare Workers Free شل، پایتون و npm وجود ندارد. BAGUETTE کد را می‌نویسد، بازبینی و از نظر ساختاری بررسی می‌کند؛ هرگز ادعا نمی‌کند آن را اجرا کرده است.',
+    en: '🥖 <b>BAGUETTE — help</b>\n\n<b>Chat</b>\n• Send any text message to start a task.\n• Send documents, photos, video, audio or voice messages too: text/code and Office files (docx/xlsx/pptx) are imported into the active project, images are shown to vision-capable models, and other media up to 1.2 MB is stored and re-sent with /files.\n• /cancel — stop the current task or input prompt\n• /new — start a new chat session\n• /status — show configuration and current task\n\n<b>AI setup</b>\n• /provider — list / add / default / remove providers\n• /model — choose a model for this chat\n• /apikey — set the API key of a provider (message is deleted after saving)\n• /baseurl — change a provider Base URL\n• /agent — switch or customize agent profiles\n\n<b>Skills &amp; tools</b>\n• /skills — browse skills with buttons\n• /skill list | show | enable | disable | use | unuse | install | update | remove · /skill new (wizard) · /skill upload (send SKILL.md) · /skill install https://…/SKILL.md\n• /mcp — add and call MCP servers (Streamable HTTP) for extra tools\n• /tools — tools available to the current agent\n\n<b>Projects, memory &amp; settings</b>\n• /project — project workspaces (files, diffs, GitHub import)\n• /session — session list, rename, delete\n• /memory — long-term memory list, search, forget\n• /files — stored media: list, send id, delete id, info id\n• /settings — language, GitHub token\n\n<i>Environment:</i> Cloudflare Workers Free has no shell, Python or npm. BAGUETTE writes, reviews and statically checks code; it never pretends to execute it.',
+    fa: '🥖 <b>BAGUETTE — راهنما</b>\n\n<b>گفت‌وگو</b>\n• برای شروع کار، هر متنی بفرستید.\n• سند، عکس، ویدیو، صدا یا پیام صوتی هم بفرستید: فایل‌های متنی/کد و آفیس (docx/xlsx/pptx) در پروژهٔ فعال وارد می‌شوند، تصاویر به مدل‌های بینایی داده می‌شوند و سایر رسانه‌ها تا ۱٫۲ مگابایت ذخیره و با ‎/files‎ دوباره ارسال می‌شوند.\n• ‎/cancel‎ — توقف کار فعلی یا لغو ورودی در انتظار\n• ‎/new‎ — شروع گفت‌وگوی جدید\n• ‎/status‎ — نمایش تنظیمات و وضعیت کار فعلی\n\n<b>تنظیم هوش مصنوعی</b>\n• ‎/provider‎ — فهرست، افزودن، پیش‌فرض و حذف سرویس‌دهنده‌ها\n• ‎/model‎ — انتخاب مدل برای این گفت‌وگو\n• ‎/apikey‎ — ثبت کلید API سرویس‌دهنده (پیام پس از ذخیره حذف می‌شود)\n• ‎/baseurl‎ — تغییر نشانی Base URL سرویس‌دهنده\n• ‎/agent‎ — تغییر یا شخصی‌سازی ایجنت‌ها\n\n<b>مهارت‌ها و ابزارها</b>\n• ‎/skills‎ — مرور مهارت‌ها با دکمه‌ها\n• ‎/skill list | show | enable | disable | use | unuse | install | update | remove‎ · ‎/skill new‎ (جادوگر) · ‎/skill upload‎ (ارسال SKILL.md) · ‎/skill install https://…/SKILL.md‎\n• ‎/mcp‎ — افزودن و فراخوانی سرورهای MCP (Streamable HTTP) برای ابزارهای بیشتر\n• ‎/tools‎ — ابزارهای در دسترس ایجنت فعلی\n\n<b>پروژه‌ها، حافظه و تنظیمات</b>\n• ‎/project‎ — پروژه‌ها (فایل‌ها، دیف‌ها، ورود از گیت‌هاب)\n• ‎/session‎ — فهرست، تغییر نام و حذف گفت‌وگوها\n• ‎/memory‎ — فهرست حافظهٔ بلندمدت، جست‌وجو و حذف\n• ‎/files‎ — رسانه‌های ذخیره‌شده: فهرست، ارسال، حذف و اطلاعات\n• ‎/settings‎ — زبان و توکن گیت‌هاب\n\n<i>محیط اجرا:</i> در Cloudflare Workers Free شل، پایتون و npm وجود ندارد. BAGUETTE کد را می‌نویسد، بازبینی و از نظر ساختاری بررسی می‌کند؛ هرگز ادعا نمی‌کند آن را اجرا کرده است.',
   },
 
   /* -------------------------------------------------------------- buttons */
@@ -333,6 +333,83 @@ export const STRINGS: Record<string, Pair> = {
   'skill.debug_hint': { en: 'Use /skill list to see installed skills.', fa: 'برای دیدن مهارت‌های نصب‌شده از ‎/skill list‎ استفاده کنید.' },
   'skill.tools_none': { en: 'no restriction', fa: 'بدون محدودیت' },
   'skill.remove_confirm': { en: 'Remove skill <b>{name}</b>? Its stored instructions and files will be deleted from D1.', fa: 'مهارت <b>{name}</b> حذف شود؟ دستورها و فایل‌های ذخیره‌شدهٔ آن از D1 پاک می‌شوند.' },
+  'skill.installing_url': { en: '📥 Fetching SKILL.md from {url}…', fa: '📥 در حال دریافت SKILL.md از {url}…' },
+  'skill.url_installed': {
+    en: '✅ Skill <b>{name}</b> installed from URL.\n{description}\nTools: {tools}\nSource: {url}{warnings}',
+    fa: '✅ مهارت <b>{name}</b> از نشانی نصب شد.\n{description}\nابزارها: {tools}\nمنبع: {url}{warnings}',
+  },
+  'skill.url_updated': {
+    en: '🔄 Skill <b>{name}</b> updated from URL.\n{description}\nTools: {tools}\nSource: {url}{warnings}',
+    fa: '🔄 مهارت <b>{name}</b> از نشانی به‌روزرسانی شد.\n{description}\nابزارها: {tools}\nمنبع: {url}{warnings}',
+  },
+  'skill.upload_ask': {
+    en: '📎 Send a <b>SKILL.md</b> file as a Telegram document (.md or .txt), or just paste its text here. /cancel to stop.\nYou can also send a direct HTTPS URL with <code>/skill install https://…/SKILL.md</code>.',
+    fa: '📎 فایل <b>SKILL.md</b> را به‌صورت سند تلگرام (.md یا .txt) بفرستید یا متنش را همین‌جا بچسبانید. برای لغو ‎/cancel‎.\nهمچنین می‌توانید نشانی مستقیم HTTPS را با ‎/skill install https://…/SKILL.md‎ بفرستید.',
+  },
+  'skill.wizard.name': {
+    en: '🧩 <b>New skill</b> (1/5)\nSend a short <b>name</b> (2-64 characters), e.g. <code>release-notes</code>. /cancel to stop.',
+    fa: '🧩 <b>مهارت جدید</b> (۱ از ۵)\nیک <b>نام</b> کوتاه بفرستید (۲ تا ۶۴ نویسه)، مثلاً <code>release-notes</code>. برای لغو ‎/cancel‎.',
+  },
+  'skill.wizard.description': {
+    en: '📝 (2/5) Send a <b>description</b> (8-1024 characters): what this skill helps with and when to use it.',
+    fa: '📝 (۲ از ۵) یک <b>توضیح</b> بفرستید (۸ تا ۱۰۲۴ نویسه): این مهارت به چه کاری کمک می‌کند و چه زمانی استفاده شود.',
+  },
+  'skill.wizard.tools': {
+    en: '🛠 (3/5) Optional: list <b>tool names</b> this skill may use (space or comma separated), or press Skip.\nWhen the skill is active, tools are restricted to these ∩ the agent\'s tools.\nAvailable: <code>{tools}</code>',
+    fa: '🛠 (۳ از ۵) اختیاری: <b>نام ابزارها</b>یی را که این مهارت می‌تواند استفاده کند بنویسید (با فاصله یا کاما)، یا Skip را بزنید.\nوقتی مهارت فعال باشد، ابزارها به اشتراک این فهرست و ابزارهای ایجنت محدود می‌شوند.\nابزارهای موجود: <code>{tools}</code>',
+  },
+  'skill.wizard.triggers': {
+    en: '🔑 (4/5) Optional: <b>trigger keywords</b> (comma separated) that suggest this skill automatically, or press Skip.',
+    fa: '🔑 (۴ از ۵) اختیاری: <b>کلیدواژه‌های راه‌انداز</b> (با کاما جدا شده) که این مهارت را خودکار پیشنهاد می‌دهند، یا Skip را بزنید.',
+  },
+  'skill.wizard.instructions': {
+    en: '📖 (5/5) Send the skill <b>instructions</b> for the agent (at least 20 characters). Plain text; Markdown is fine.',
+    fa: '📖 (۵ از ۵) <b>دستورهای مهارت</b> برای ایجنت را بفرستید (حداقل ۲۰ نویسه). متن ساده یا Markdown.',
+  },
+  'skill.wizard.done': {
+    en: '✅ Skill <b>{name}</b> saved ({updated}).\nTools: {tools}{warnings}\nActivate it in this chat with /skill use {name}.',
+    fa: '✅ مهارت <b>{name}</b> ذخیره شد ({updated}).\nابزارها: {tools}{warnings}\nبا ‎/skill use {name}‎ آن را در این گفت‌وگو فعال کنید.',
+  },
+  'skill.wizard.invalid_name': { en: 'Name must be 2-64 characters. Try again or /cancel.', fa: 'نام باید ۲ تا ۶۴ نویسه باشد. دوباره بفرستید یا ‎/cancel‎.' },
+  'skill.wizard.builtin_name': { en: '“{name}” is a built-in skill and cannot be overwritten. Pick another name or /cancel.', fa: '«{name}» یک مهارت داخلی است و قابل جایگزینی نیست. نام دیگری انتخاب کنید یا ‎/cancel‎.' },
+  'skill.wizard.invalid_description': { en: 'Description must be 8-1024 characters. Try again or /cancel.', fa: 'توضیح باید ۸ تا ۱۰۲۴ نویسه باشد. دوباره بفرستید یا ‎/cancel‎.' },
+  'skill.wizard.invalid_instructions': { en: 'Instructions must be at least 20 characters. Send more detail or /cancel.', fa: 'دستورها باید حداقل ۲۰ نویسه باشد. توضیح بیشتری بفرستید یا ‎/cancel‎.' },
+
+  /* mcp */
+  'mcp.empty': {
+    en: '🔌 No MCP servers configured yet.\nAdd one with <code>/mcp add</code> (Streamable HTTP endpoint, HTTPS only). The agent can then list and call its tools with mcp_list / mcp_call.',
+    fa: '🔌 هنوز هیچ سرور MCP تنظیم نشده است.\nبا ‎/mcp add‎ یکی اضافه کنید (نشانی Streamable HTTP، فقط HTTPS). ایجنت بعد از آن می‌تواند ابزارهایش را با mcp_list و mcp_call ببیند و صدا بزند.',
+  },
+  'mcp.hint': {
+    en: 'Commands: /mcp list · add · refresh [id] · enable id · disable id · remove id\nMCP servers are external: their tool output is untrusted data. Headers are stored encrypted and never shown.',
+    fa: 'فرمان‌ها: ‎/mcp list‎ · ‎add‎ · ‎refresh [id]‎ · ‎enable id‎ · ‎disable id‎ · ‎remove id‎\nسرورهای MCP بیرونی‌اند: خروجی ابزارهایشان دادهٔ نامعتبر است. هدرها رمزنگاری‌شده ذخیره می‌شوند و هرگز نمایش داده نمی‌شوند.',
+  },
+  'mcp.list': { en: '🔌 <b>MCP servers</b> ({count})\n{lines}\n\n{hint}', fa: '🔌 <b>سرورهای MCP</b> ({count})\n{lines}\n\n{hint}' },
+  'mcp.not_found': { en: 'MCP server "{name}" not found. Use /mcp list.', fa: 'سرور MCP «{name}» پیدا نشد. از ‎/mcp list‎ استفاده کنید.' },
+  'mcp.removed': { en: '🗑 MCP server "{name}" ({id}) removed.', fa: '🗑 سرور MCP «{name}» ({id}) حذف شد.' },
+  'mcp.enabled': { en: '✅ MCP server "{name}" ({id}) enabled.', fa: '✅ سرور MCP «{name}» ({id}) فعال شد.' },
+  'mcp.disabled': { en: '⛔ MCP server "{name}" ({id}) disabled.', fa: '⛔ سرور MCP «{name}» ({id}) غیرفعال شد.' },
+  'mcp.budget_low': { en: '⏳ Not enough request budget left for an MCP refresh right now. Try again in a moment.', fa: '⏳ همین حالا بودجهٔ درخواست کافی برای تازه‌سازی MCP نمانده است. لحظه‌ای دیگر دوباره تلاش کنید.' },
+  'mcp.no_tools': { en: 'The server returned no tools.', fa: 'سرور هیچ ابزاری برنگرداند.' },
+  'mcp.refreshed': { en: '🔄 MCP server <b>{name}</b> ({id}): {count} tool(s).\n{list}', fa: '🔄 سرور MCP <b>{name}</b> ({id}): {count} ابزار.\n{list}' },
+  'mcp.refreshed_all': { en: '🔄 MCP refresh finished:\n{lines}', fa: '🔄 تازه‌سازی MCP تمام شد:\n{lines}' },
+  'mcp.added_not_refreshed': { en: 'Saved. Refresh it later with /mcp refresh to load its tools.', fa: 'ذخیره شد. بعداً با ‎/mcp refresh‎ ابزارهایش را بارگذاری کنید.' },
+  'mcp.added_tools': { en: '{count} tool(s) loaded:\n{list}', fa: '{count} ابزار بارگذاری شد:\n{list}' },
+  'mcp.added_no_tools': { en: 'Connected, but the server reports no tools.', fa: 'اتصال برقرار شد، اما سرور ابزاری گزارش نکرد.' },
+  'mcp.added_refresh_failed': { en: 'Saved, but connecting to fetch tools failed: {reason}', fa: 'ذخیره شد، اما اتصال برای دریافت ابزارها ناموفق بود: {reason}' },
+  'mcp.added': {
+    en: '✅ MCP server <b>{name}</b> added (<code>{id}</code>).\n<code>{url}</code>\n{tools}\nThe agent can use it with mcp_list / mcp_call. Manage with /mcp.',
+    fa: '✅ سرور MCP <b>{name}</b> اضافه شد (<code>{id}</code>).\n<code>{url}</code>\n{tools}\nایجنت می‌تواند با mcp_list و mcp_call از آن استفاده کند. مدیریت با ‎/mcp‎.',
+  },
+  'mcp.wizard.name': { en: '🔌 <b>Add MCP server</b> (1/3)\nSend a short display name (2-40 characters), e.g. <code>weather</code>. /cancel to stop.', fa: '🔌 <b>افزودن سرور MCP</b> (۱ از ۳)\nیک نام نمایشی کوتاه بفرستید (۲ تا ۴۰ نویسه)، مثلاً <code>weather</code>. برای لغو ‎/cancel‎.' },
+  'mcp.wizard.url': { en: '🌐 (2/3) Send the server\'s <b>Streamable HTTP</b> endpoint URL (https://…, public host). /cancel to stop.', fa: '🌐 (۲ از ۳) نشانی <b>Streamable HTTP</b> سرور را بفرستید (https://… با میزبان عمومی). برای لغو ‎/cancel‎.' },
+  'mcp.wizard.headers': {
+    en: '🔑 (3/3) Optional: send authentication headers as <code>Name: Value</code> lines (e.g. <code>Authorization: Bearer …</code>), or press Skip.\n🔒 Your message is deleted right after reading and headers are stored encrypted. They are never shown again.',
+    fa: '🔑 (۳ از ۳) اختیاری: هدرهای احراز هویت را به‌صورت خط‌های <code>Name: Value</code> بفرستید (مثلاً <code>Authorization: Bearer …</code>)، یا Skip را بزنید.\n🔒 پیام شما بلافاصله پس از خواندن حذف می‌شود و هدرها رمزنگاری‌شده ذخیره می‌شوند و دیگر نمایش داده نمی‌شوند.',
+  },
+  'mcp.wizard.invalid_name': { en: 'Name must be 2-40 characters. Try again or /cancel.', fa: 'نام باید ۲ تا ۴۰ نویسه باشد. دوباره بفرستید یا ‎/cancel‎.' },
+  'mcp.wizard.invalid_url': { en: '⚠️ Invalid MCP URL: {reason}\nSend another https:// URL or /cancel.', fa: '⚠️ نشانی MCP نامعتبر است: {reason}\nنشانی https دیگری بفرستید یا ‎/cancel‎.' },
+  'mcp.wizard.invalid_headers': { en: '⚠️ Invalid headers: {reason}\nSend corrected <code>Name: Value</code> lines or /cancel.', fa: '⚠️ هدرها نامعتبر است: {reason}\nخط‌های <code>Name: Value</code> اصلاح‌شده را بفرستید یا ‎/cancel‎.' },
 
   /* tools */
   'tools.title': { en: '🛠 <b>Tools available to {agent}</b>', fa: '🛠 <b>ابزارهای در دسترس {agent}</b>' },
@@ -420,6 +497,57 @@ export const STRINGS: Record<string, Pair> = {
   'set.github_removed': { en: '🗑 GitHub token removed.', fa: '🗑 توکن گیت‌هاب حذف شد.' },
   'set.github_none': { en: 'No GitHub token is saved.', fa: 'هیچ توکن گیت‌هابی ذخیره نشده است.' },
   'set.menu': { en: 'Choose a setting:', fa: 'یک تنظیم را انتخاب کنید:' },
+
+  /* misc */
+  /* media & files */
+  'media.too_large': {
+    en: '⚠️ "{name}" is too large. The per-file limit is {limit} on Workers Free/D1 (files are stored in the database).',
+    fa: '⚠️ «{name}» بیش از حد بزرگ است. سقف هر فایل در Workers Free/D1 برابر {limit} است (فایل‌ها در پایگاه‌داده ذخیره می‌شوند).',
+  },
+  'media.download_failed': { en: '⚠️ Could not download "{name}" from Telegram. Try sending it again.', fa: '⚠️ دریافت «{name}» از تلگرام ممکن نشد. دوباره بفرستید.' },
+  'media.store_failed': { en: '⚠️ Could not store "{name}": {reason}', fa: '⚠️ ذخیرهٔ «{name}» ممکن نشد: {reason}' },
+  'media.imported_note': {
+    en: '📎 [Uploaded file: {name} — imported into project "{project}" as "{path}" ({chars} characters extracted){truncated}. Use file_read on that path to read or edit it.]',
+    fa: '📎 [فایل بارگذاری‌شده: {name} — در پروژهٔ «{project}» با مسیر «{path}» وارد شد ({chars} نویسه استخراج شد){truncated}. برای خواندن یا ویرایش از file_read روی همان مسیر استفاده کنید.]',
+  },
+  'media.import_failed_note': {
+    en: '📎 [Uploaded file: {name} — extracting/importing its text failed: {reason}. Its content is not available in the project.]',
+    fa: '📎 [فایل بارگذاری‌شده: {name} — استخراج یا ورود متن آن ناموفق بود: {reason}. محتوایش در پروژه در دسترس نیست.]',
+  },
+  'media.truncated_suffix': { en: ' (text was truncated)', fa: ' (متن بریده شد)' },
+  'media.image_prompt': { en: 'Please look at this image and respond.', fa: 'لطفاً این تصویر را ببین و پاسخ بده.' },
+  'media.stored': {
+    en: '📎 Saved <b>{name}</b> ({kind}, {size}).\nID: <code>{id}</code>\n{hint}',
+    fa: '📎 <b>{name}</b> ذخیره شد ({kind}، {size}).\nشناسه: <code>{id}</code>\n{hint}',
+  },
+  'media.stored_hint': {
+    en: 'Send it again with <code>/files send {id}</code>, or remove it with <code>/files delete {id}</code>. See /files for all stored files.',
+    fa: 'برای دریافت دوباره ‎/files send {id}‎ را بفرستید یا با ‎/files delete {id}‎ حذفش کنید. فهرست همهٔ فایل‌ها با ‎/files‎.',
+  },
+  'media.stored_note': {
+    en: '📎 [Attached file: {name} — {kind}, {size}, stored with id {id}. The owner can re-send it with /files send {id}.]',
+    fa: '📎 [فایل پیوست: {name} — {kind}، {size}، با شناسهٔ {id} ذخیره شد. مالک می‌تواند با ‎/files send {id}‎ دوباره دریافتش کند.]',
+  },
+  'media.non_text_note': {
+    en: 'Note: this file format (video/audio/PDF/etc.) cannot be analyzed on Workers Free; only its name, type and size are known. Do not pretend to have seen its content.',
+    fa: 'نکته: این قالب فایل (ویدیو/صدا/PDF/…) در Workers Free قابل تحلیل نیست؛ فقط نام، نوع و اندازهٔ آن معلوم است. ادعا نکن محتوایش را دیده‌ای.',
+  },
+  'files.empty': {
+    en: '🗂 No stored files yet. Send a document, photo, video or voice message and I will keep it (up to {limit} per file).',
+    fa: '🗂 هنوز فایلی ذخیره نشده است. سند، عکس، ویدیو یا پیام صوتی بفرستید تا نگهش دارم (حداکثر {limit} برای هر فایل).',
+  },
+  'files.title': { en: '🗂 <b>Stored files</b> ({count})\n{lines}\n\n{hint}', fa: '🗂 <b>فایل‌های ذخیره‌شده</b> ({count})\n{lines}\n\n{hint}' },
+  'files.hint': { en: 'Commands: /files list · send id · delete id · info id', fa: 'فرمان‌ها: ‎/files list‎ · ‎send id‎ · ‎delete id‎ · ‎info id‎' },
+  'files.item': { en: '• <code>{id}</code> — {kind} · {name} · {size} · {date}', fa: '• <code>{id}</code> — {kind} · {name} · {size} · {date}' },
+  'files.not_found': { en: 'File "{id}" was not found. Use /files to see stored files.', fa: 'فایل «{id}» پیدا نشد. فهرست را با ‎/files‎ ببینید.' },
+  'files.info': {
+    en: '🗂 <b>{name}</b>\nID: <code>{id}</code>\nKind: {kind} · MIME: {mime}\nSize: {size}\nStored: {date}',
+    fa: '🗂 <b>{name}</b>\nشناسه: <code>{id}</code>\nنوع: {kind} · MIME: {mime}\nاندازه: {size}\nزمان ذخیره: {date}',
+  },
+  'files.sent': { en: '📤 {name} sent.', fa: '📤 {name} ارسال شد.' },
+  'files.send_failed': { en: '⚠️ Telegram could not send "{name}": {reason}', fa: '⚠️ تلگرام نتوانست «{name}» را بفرستد: {reason}' },
+  'files.deleted': { en: '🗑 File <code>{id}</code> ({name}) deleted.', fa: '🗑 فایل <code>{id}</code> ({name}) حذف شد.' },
+  'files.usage': { en: 'Usage: /files [list] · /files send &lt;id&gt; · /files delete &lt;id&gt; · /files info &lt;id&gt;', fa: 'روش استفاده: ‎/files [list]‎ · ‎/files send <id>‎ · ‎/files delete <id>‎ · ‎/files info <id>‎' },
 
   /* misc */
   'misc.chat_only': { en: 'Use this bot in a private chat.', fa: 'این ربات را در چت خصوصی استفاده کنید.' },

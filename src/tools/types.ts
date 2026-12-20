@@ -52,6 +52,8 @@ export type ToolContext = {
   refreshSkills: () => Promise<void>;
   /** Applies a loaded/unloaded skill to run state and session, then refreshes skillState. */
   applySkillToggle: (name: string, active: boolean) => Promise<{ changed: boolean; note: string }>;
+  /** Re-reads installed skills from D1 and refreshes skillState (used after skill_create / skill_install_url). */
+  reloadSkills?: () => Promise<void>;
 };
 
 export type ToolExecutionResult = {
@@ -63,7 +65,7 @@ export type ToolExecutionResult = {
 
 export type ToolDef = {
   name: ToolName;
-  group: 'Workspace' | 'Web' | 'GitHub' | 'Data' | 'Memory' | 'Skills' | 'Orchestration';
+  group: 'Workspace' | 'Web' | 'GitHub' | 'Data' | 'Memory' | 'Skills' | 'MCP' | 'Orchestration';
   description: string;
   parameters: Record<string, unknown>;
   needsApproval?: boolean;

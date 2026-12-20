@@ -13,6 +13,47 @@ export type TelegramMessage = {
   from?: { id: number };
 };
 
+export type TelegramPhotoSize = {
+  file_id: string;
+  file_unique_id?: string;
+  width?: number;
+  height?: number;
+  file_size?: number;
+};
+
+export type TelegramFileRef = {
+  file_id: string;
+  file_unique_id?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  title?: string;
+  performer?: string;
+};
+
+export type TelegramIncomingMessage = {
+  message_id: number;
+  from?: TelegramUser;
+  chat: { id: number | string; type: string };
+  date: number;
+  text?: string;
+  caption?: string;
+  photo?: TelegramPhotoSize[];
+  document?: TelegramFileRef;
+  video?: TelegramFileRef;
+  audio?: TelegramFileRef;
+  voice?: TelegramFileRef;
+  video_note?: TelegramFileRef;
+  animation?: TelegramFileRef;
+  sticker?: TelegramFileRef;
+  media_group_id?: string;
+  reply_to_message?: { message_id: number; from?: TelegramUser };
+  is_topic_message?: boolean;
+};
+
 export type TelegramCallbackQuery = {
   id: string;
   from: { id: number; first_name?: string; language_code?: string };
@@ -24,16 +65,7 @@ export type TelegramUser = { id: number; is_bot?: boolean; first_name?: string; 
 
 export type TelegramUpdate = {
   update_id: number;
-  message?: {
-    message_id: number;
-    from?: TelegramUser;
-    chat: { id: number | string; type: string };
-    date: number;
-    text?: string;
-    caption?: string;
-    reply_to_message?: { message_id: number; from?: TelegramUser };
-    is_topic_message?: boolean;
-  };
+  message?: TelegramIncomingMessage;
   callback_query?: TelegramCallbackQuery;
   edited_message?: unknown;
 };
@@ -198,7 +230,61 @@ export class TelegramApi {
     }
   }
 
-  /** Sends a text file as a Telegram document (multipart/form-data). */
+  /** Resolves a Telegram file_id to a downloadable file_path via getFile. */
+  async getFile(fileId: string): Promise<{ file_id: string; file_size?: number; file_path?: string }> {
+    return this.call<{ file_id: string; file_size?: number; file_path?: string }>('getFile', { file_id: fileId }, 15_000);
+  }
+
+  /** Downloads a file from Telegram's file endpoint (one subrequest). Never includes the bot token in errors. */
+  async downloadFile(filePath: string, timeoutMs = 30_000): Promise<Uint8Array> {
+    this.budget?.spend(1, 'telegram.downloadFile');
+    const cleanPath = String(filePath ?? '').replace(/^\/+/, '');
+    if (!cleanPath || cleanPath.includes('..') || /^[a-z][a-z0-9+.-]*:/i.test(cleanPath)) {
+      throw new TelegramError('Telegram returned an invalid file path.', null, false);
+    }
+    const url = `${this.config.apiBase}/file/bot${this.config.botToken}/${cleanPath}`;
+    let response: Response;
+    try {
+      response = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      throw new TelegramError(`Telegram file download network error: ${safeErrorText(error, this.secrets(), 200)}`, null, true);
+    }
+    if (!response.ok) {
+      throw new TelegramError(
+        `Telegram file download failed (HTTP ${response.status}).`,
+        response.status,
+        response.status === 429 || response.status >= 500,
+      );
+    }
+    try {
+      const buf = await response.arrayBuffer();
+      return new Uint8Array(buf);
+    } catch {
+      throw new TelegramError('Telegram closed the connection while downloading the file.', null, true);
+    }
+  }
+
+  private async parseMultipartResult(method: string, response: Response): Promise<TelegramMessage> {
+    let data: any = null;
+    try {
+      data = await response.json();
+    } catch {
+      throw new TelegramError(`Telegram ${method} returned non-JSON (HTTP ${response.status}).`, response.status, response.status >= 500);
+    }
+    if (!data || data.ok !== true) {
+      const code = typeof data?.error_code === 'number' ? data.error_code : response.status;
+      const description = String(data?.description ?? `HTTP ${response.status}`);
+      throw new TelegramError(
+        `Telegram ${method} failed (${code}): ${safeErrorText(description, this.secrets(), 300)}`,
+        code,
+        code === 429 || code >= 500,
+        description,
+      );
+    }
+    return data.result as TelegramMessage;
+  }
+
+  /** Sends text as a UTF-8 Telegram document (multipart/form-data). */
   async sendDocument(
     chatId: number | string,
     filename: string,
@@ -223,17 +309,49 @@ export class TelegramApi {
     } catch (error) {
       throw new TelegramError(`Telegram sendDocument network error: ${safeErrorText(error, this.secrets(), 200)}`, null, true);
     }
-    let data: any = null;
+    return this.parseMultipartResult('sendDocument', response);
+  }
+
+  /** Sends stored binary media using the appropriate Telegram send method (photo/video/audio/voice/document/...). */
+  async sendMedia(
+    chatId: number | string,
+    kind: string,
+    filename: string,
+    bytes: Uint8Array,
+    mime = 'application/octet-stream',
+    caption?: string,
+    replyToMessageId?: number,
+  ): Promise<TelegramMessage> {
+    const map: Record<string, { method: string; field: string }> = {
+      photo: { method: 'sendPhoto', field: 'photo' },
+      video: { method: 'sendVideo', field: 'video' },
+      audio: { method: 'sendAudio', field: 'audio' },
+      voice: { method: 'sendVoice', field: 'voice' },
+      animation: { method: 'sendAnimation', field: 'animation' },
+      video_note: { method: 'sendVideoNote', field: 'video_note' },
+      sticker: { method: 'sendSticker', field: 'sticker' },
+      document: { method: 'sendDocument', field: 'document' },
+    };
+    const selected = map[kind] ?? map.document!;
+    this.budget?.spend(1, `telegram.${selected.method}`);
+    const url = `${this.config.apiBase}/bot${this.config.botToken}/${selected.method}`;
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    if (replyToMessageId) form.append('reply_to_message_id', String(replyToMessageId));
+    const canCaption = kind !== 'sticker' && kind !== 'video_note';
+    if (caption && canCaption) {
+      form.append('caption', caption.slice(0, 900));
+      form.append('parse_mode', 'HTML');
+    }
+    const safeName = filename.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'file.bin';
+    const safeMime = String(mime || 'application/octet-stream').slice(0, 100);
+    form.append(selected.field, new Blob([bytes as unknown as BlobPart], { type: safeMime }), safeName);
+    let response: Response;
     try {
-      data = await response.json();
-    } catch {
-      throw new TelegramError(`Telegram sendDocument returned non-JSON (HTTP ${response.status}).`, response.status, response.status >= 500);
+      response = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
+    } catch (error) {
+      throw new TelegramError(`Telegram ${selected.method} network error: ${safeErrorText(error, this.secrets(), 200)}`, null, true);
     }
-    if (!data || data.ok !== true) {
-      const code = typeof data?.error_code === 'number' ? data.error_code : response.status;
-      const description = String(data?.description ?? `HTTP ${response.status}`);
-      throw new TelegramError(`Telegram sendDocument failed (${code}): ${description}`, code, code === 429 || code >= 500, description);
-    }
-    return data.result as TelegramMessage;
+    return this.parseMultipartResult(selected.method, response);
   }
 }
